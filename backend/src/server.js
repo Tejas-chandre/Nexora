@@ -2,6 +2,10 @@
 require('dotenv').config({
   path: require('path').join(__dirname, '..', '.env'),
 });
+// Use Google DNS for MongoDB Atlas SRV lookups in local development.
+if (process.env.NODE_ENV !== 'production') {
+  require('node:dns').setServers(['8.8.8.8', '8.8.4.4']);
+}
 
 const express = require('express');
 const cors = require('cors');
