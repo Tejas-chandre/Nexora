@@ -7,6 +7,7 @@ const Request = require('./models/Request');
 const Reservation = require('./models/Reservation');
 const Rating = require('./models/Rating');
 const SearchLog = require('./models/SearchLog');
+const { seedKnowledge } = require('./services/knowledge');
 
 function daysAgo(d) {
   return new Date(Date.now() - d * 86400000);
@@ -29,6 +30,9 @@ async function main() {
     process.exit(1);
   }
   await connectMongo(uri);
+
+  const knowledgeCount = await seedKnowledge();
+  if (knowledgeCount) console.log(`[seed] Knowledge: ${knowledgeCount} verified SpareX articles.`);
 
   const existing = await User.estimatedDocumentCount();
   if (existing > 0) {

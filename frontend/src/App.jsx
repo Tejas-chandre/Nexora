@@ -29,11 +29,13 @@ import Notifications from './pages/Notifications.jsx';
 import Profile from './pages/Profile.jsx';
 import AdminDashboard from './pages/AdminDashboard.jsx';
 import NotFound from './pages/NotFound.jsx';
+import ChatBot from './components/ChatBot.jsx';
 
 export default function App() {
   return (
     <AuthProvider>
       <PreviewProvider>
+        <ChatBot />
         <Routes>
           {/* Public */}
           <Route element={<PublicLayout />}>

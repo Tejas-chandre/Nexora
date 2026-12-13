@@ -20,6 +20,7 @@ const { router: authRouter } = require('./routes/auth');
 const { router: partsRouter } = require('./routes/parts');
 const { router: requestsRouter } = require('./routes/requests');
 const { router: adminRouter } = require('./routes/admin');
+const { router: chatRouter } = require('./routes/chat');
 
 const app = express();
 
@@ -149,6 +150,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/parts', partsRouter);
 app.use('/api/requests', requestsRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api/chat', chatRouter);
 
 // --------------------------------------------------
 // 404 HANDLER
