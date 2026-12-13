@@ -1,0 +1,78 @@
+/* ============================================================
+   Industrial Spare Parts Platform — Design Tokens
+   Identity: "machine hall" — graphite steel, machined panels,
+   blueprint grid, safety-amber accent.
+   ============================================================ */
+
+:root {
+  /* Base surfaces — graphite steel, cool not black */
+  --bg-0: #14181d;          /* deepest: page behind 3D, footers */
+  --bg-1: #1a1f26;          /* app background */
+  --bg-2: #21272f;          /* raised panel */
+  --bg-3: #29303a;          /* input / hover panel */
+  --bg-4: #333b47;          /* highest hover */
+
+  /* Structure */
+  --line: #2e3640;          /* hairline borders */
+  --line-strong: #3d4753;   /* emphasized borders */
+  --grid-line: rgba(148, 163, 184, 0.055); /* blueprint grid */
+
+  /* Text */
+  --text-1: #e8ecf1;        /* primary */
+  --text-2: #9aa7b6;        /* secondary */
+  --text-3: #64748b;        /* muted / meta */
+  --text-on-accent: #171207;
+
+  /* Accent — safety amber (machine-hall hazard vernacular) */
+  --accent: #ffb224;
+  --accent-hover: #ffc24d;
+  --accent-dim: rgba(255, 178, 36, 0.14);
+  --accent-line: rgba(255, 178, 36, 0.45);
+
+  /* Status */
+  --ok: #34d399;
+  --ok-dim: rgba(52, 211, 153, 0.12);
+  --warn: #ffb224;
+  --warn-dim: rgba(255, 178, 36, 0.12);
+  --bad: #f87171;
+  --bad-dim: rgba(248, 113, 113, 0.12);
+  --info: #7cb8f5;
+  --info-dim: rgba(124, 184, 245, 0.12);
+
+  /* Machined edge: top light-catch used on panels */
+  --edge: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+
+  /* Radii — machined, not bubbly */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+
+  /* Spacing scale */
+  --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px;
+  --s-5: 24px; --s-6: 32px; --s-7: 48px; --s-8: 64px;
+
+  /* Type */
+  --font-display: 'Rajdhani', 'Segoe UI', sans-serif;
+  --font-body: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', 'Consolas', monospace;
+
+  /* Shadows — soft, low, never lifted-card generic */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.35);
+
+  /* Layout */
+  --page-max: 1440px;
+  --page-pad: clamp(20px, 4vw, 56px);
+  --nav-h: 64px;
+
+  /* Motion */
+  --t-fast: 140ms cubic-bezier(0.3, 0.7, 0.4, 1);
+  --t-med: 260ms cubic-bezier(0.3, 0.7, 0.4, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-fast: 0ms;
+    --t-med: 0ms;
+  }
+}

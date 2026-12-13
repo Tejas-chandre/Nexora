@@ -1,0 +1,130 @@
+/**
+ * Edit spare part — PATCH /api/parts/:id with live data from GET /api/parts.
+ */
+
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Save } from 'lucide-react';
+import { useApiRequest } from '../hooks/useApiRequest';
+import { getMyParts, updatePart } from '../services/catalogApi';
+import Field from '../components/ui/Field.jsx';
+import Alert from '../components/ui/Alert.jsx';
+import Spinner from '../components/ui/Spinner.jsx';
+
+export default function EditPart() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const { data, error, loading } = useApiRequest(getMyParts);
+  const [busy, setBusy] = useState(false);
+  const [saveErr, setSaveErr] = useState(null);
+
+  const part = data?.parts?.find((p) => p.id === id);
+
+  // Form state lives in a single object keyed by part id so the hook order
+  // is stable regardless of whether the part has loaded yet.
+  const [forms, setForms] = useState({});
+  const f = forms[id] || {
+    name: part?.name ?? '',
+    part_no: part?.part_no ?? '',
+    brand: part?.brand ?? '',
+    qty: part?.qty ?? '',
+    qty_unknown: !!part?.qty_unknown,
+  };
+
+  const set = (k) => (e) =>
+    setForms((prev) => ({ ...prev, [id]: { ...f, [k]: e.target.value } }));
+
+  const setUnknown = (checked) =>
+    setForms((prev) => ({ ...prev, [id]: { ...f, qty_unknown: checked } }));
+
+  async function submit(e) {
+    e.preventDefault();
+    setSaveErr(null);
+    setBusy(true);
+    try {
+      await updatePart(id, {
+        name: f.name,
+        part_no: f.part_no,
+        brand: f.brand,
+        qty: f.qty_unknown ? undefined : f.qty,
+        qty_unknown: f.qty_unknown,
+      });
+      nav('/inventory');
+    } catch (e2) {
+      setSaveErr(e2);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loading) return <Spinner label="Loading part…" />;
+  if (error) return <Alert kind="err">{error.message}</Alert>;
+  if (!part) {
+    return (
+      <Alert kind="warn">
+        That listing wasn't found in your inventory.{' '}
+        <Link to="/inventory">Back to inventory</Link>
+      </Alert>
+    );
+  }
+
+  return (
+    <div className="narrow-page">
+      <div className="page-head">
+        <div>
+          <h1>Edit listing</h1>
+          <p className="sub">{part.name}</p>
+        </div>
+        <Link to="/inventory" className="btn small secondary">Cancel</Link>
+      </div>
+
+      <form className="panel" onSubmit={submit} noValidate>
+        <Field label="Part name" id="ep-name" required>
+          <input id="ep-name" className="input" value={f.name} onChange={set('name')} required />
+        </Field>
+
+        <div className="form-grid">
+          <Field label="Part / item number" id="ep-no">
+            <input id="ep-no" className="input mono" value={f.part_no} onChange={set('part_no')} />
+          </Field>
+          <Field label="Brand" id="ep-brand">
+            <input id="ep-brand" className="input" value={f.brand} onChange={set('brand')} />
+          </Field>
+        </div>
+
+        <div className="form-grid">
+          <Field label="Quantity" id="ep-qty">
+            <input
+              id="ep-qty"
+              className="input"
+              type="number"
+              min="1"
+              disabled={f.qty_unknown}
+              value={f.qty}
+              onChange={set('qty')}
+              style={{ opacity: f.qty_unknown ? 0.4 : 1 }}
+            />
+          </Field>
+          <div className="field" style={{ alignSelf: 'end' }}>
+            <label className="checkbox-row" htmlFor="ep-unk">
+              <input
+                id="ep-unk"
+                type="checkbox"
+                checked={f.qty_unknown}
+                onChange={(e) => setUnknown(e.target.checked)}
+              />
+              Quantity unknown
+            </label>
+          </div>
+        </div>
+
+        {saveErr && <Alert kind="err">{saveErr.message}</Alert>}
+
+        <button className="btn block" type="submit" disabled={busy || !f.name.trim()}>
+          <Save size={17} />
+          {busy ? 'Saving…' : 'Save changes'}
+        </button>
+      </form>
+    </div>
+  );
+}
