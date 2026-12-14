@@ -63,7 +63,7 @@ export default function AppLayout() {
         <div className="sidebar-brand">
           <BrandMark />
           <div>
-            <div className="brand-name">Industrial Spare Parts</div>
+            <div className="brand-name">NEXORA</div>
             <div className="brand-sub">Platform</div>
           </div>
         </div>

@@ -89,8 +89,6 @@ router.get('/users', requireUser, requireAdmin, async (req, res) => {
         role: u.role,
         email_verified: u.email_verified,
         onboarded: u.onboarded,
-        approvalStatus: u.approvalStatus || 'pending',
-        approvalNote: u.approvalNote || null,
         parts: countById[String(u._id)] || 0,
       })),
     });
@@ -100,35 +98,5 @@ router.get('/users', requireUser, requireAdmin, async (req, res) => {
   }
 });
 
-router.post('/users/:id/approve', requireUser, requireAdmin, async (req, res) => {
-  try {
-    const target = await User.findById(req.params.id);
-    if (!target) return res.status(404).json({ error: 'User not found' });
-    if (target.role === 'admin') return res.status(400).json({ error: 'Cannot approve an admin account' });
-    target.approvalStatus = 'approved';
-    target.approvalNote = null;
-    target.approved_at = new Date();
-    await target.save();
-    res.json({ ok: true, user: { id: String(target._id), approvalStatus: 'approved' } });
-  } catch (err) {
-    console.error('[admin/approve]', err);
-    res.status(500).json({ error: 'Could not approve the organisation.' });
-  }
-});
-
-router.post('/users/:id/reject', requireUser, requireAdmin, async (req, res) => {
-  try {
-    const target = await User.findById(req.params.id);
-    if (!target) return res.status(404).json({ error: 'User not found' });
-    if (target.role === 'admin') return res.status(400).json({ error: 'Cannot reject an admin account' });
-    target.approvalStatus = 'rejected';
-    target.approvalNote = String(req.body.note || '').trim().slice(0, 300) || null;
-    await target.save();
-    res.json({ ok: true, user: { id: String(target._id), approvalStatus: 'rejected' } });
-  } catch (err) {
-    console.error('[admin/reject]', err);
-    res.status(500).json({ error: 'Could not reject the organisation.' });
-  }
-});
 
 module.exports = { router };

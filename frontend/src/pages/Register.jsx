@@ -10,8 +10,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { UserPlus, Factory, Package, Wrench, ArrowRight } from 'lucide-react';
-import AuthLayout from '../layouts/AuthLayout.jsx';
-import AuthVisualScene from '../three/AuthVisualScene.jsx';
+import AuthCenteredLayout from '../layouts/AuthCenteredLayout.jsx';
 import Field from '../components/ui/Field.jsx';
 import Alert from '../components/ui/Alert.jsx';
 import { registerAccount } from '../services/authApi';
@@ -82,7 +81,7 @@ export default function Register() {
       // Backend contract: { verificationRequired: true } — user must confirm
       // the six-digit email OTP before a session is issued.
       if (d?.verificationRequired) {
-        nav('/verify', { state: { email: form.email.trim() } });
+        nav('/verify', { state: { email: form.email.trim(), devOtp: d.devOtp } });
       } else if (d?.token) {
         setSession(d.token, d.user);
         nav('/onboarding');
@@ -95,10 +94,9 @@ export default function Register() {
   }
 
   return (
-    <AuthLayout
+    <AuthCenteredLayout
       title="Register your organisation"
       lede="One account buys and supplies — every organisation on the platform acts as both buyer and supplier."
-      visual={<AuthVisualScene />}
     >
       <form onSubmit={submit} noValidate>
         <Field label="Organisation name" id="reg-org" required>
@@ -238,6 +236,6 @@ export default function Register() {
           A platform administrator approves new organisations before trading begins.
         </span>
       </div>
-    </AuthLayout>
+    </AuthCenteredLayout>
   );
 }

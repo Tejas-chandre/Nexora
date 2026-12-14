@@ -1,14 +1,15 @@
 /**
  * Landing — NEXORA marketing page with the 3D assembly hero.
- * Simplified content: what the platform does, how it works, who it serves.
+ * Simplified structure: Hero, Intro, How It Works, Key Features (Ecosystem), Get Started, Footer
  */
 
 import { Link } from 'react-router-dom';
 import {
   Factory, Wrench, Package, Search, Handshake, Timer, ShieldCheck,
-  Boxes, Star, ArrowRight, CircleGauge, RefreshCw,
+  Boxes, Star, ArrowRight, CircleGauge, RefreshCw, Sparkles,
 } from 'lucide-react';
 import AssemblyScene from '../three/AssemblyScene.jsx';
+import Footer from '../layouts/Footer.jsx';
 
 export default function Landing() {
   return (
@@ -56,33 +57,26 @@ export default function Landing() {
         </div>
       </section>
 
-      {/* ── Problem ────────────────────────────────────────────────────── */}
-      <LandSection id="problem" kicker="The problem" title="A ₹200 bearing stops a ₹20-crore line">
-        <p className="land-lede">
-          When production halts for a missing spare, the search is a phone tree. The part
-          often sits on a shelf a few kilometres away — in another factory's store, a
-          dealer's rack, a workshop bin — and nobody can see it.
-        </p>
-        <div className="feature-grid three-col">
-          <ProblemCard
-            icon={<Boxes size={20} />}
-            title="Invisible inventory"
-            text="Store rooms are full of usable spares, but no neighbouring unit knows what exists, in what quantity, or in what condition."
-          />
-          <ProblemCard
-            icon={<Package size={20} />}
-            title="No common naming"
-            text="The same bearing is '6305-2RS', 'SKF 6305', 'the blue seal one'. Phone searches fail on naming long before distance."
-          />
-          <ProblemCard
-            icon={<Timer size={20} />}
-            title="Hours lost, lines down"
-            text="Every hour of a stopped line costs more than the part. Urgency never reaches the people who actually hold it."
-          />
+      {/* ── Intro: what NEXORA does in 2–3 lines ─────────────────────────── */}
+      <section className="intro section" id="intro">
+        <div className="container">
+          <div className="intro-content">
+            <h2>Industrial spares, visible and verifiable</h2>
+            <p>
+              NEXORA is a hyper-local network where every organisation acts as both buyer
+              and supplier. List your stock with photos and freshness badges. Search by
+              part number, brand or condition — scored by distance and recency. When
+              nothing matches, broadcast an urgent need to the whole cluster.
+            </p>
+            <p>
+              Every handover is confirmed with a code and closed with a rating, building
+              a reliability record that compounds trust across the network.
+            </p>
+          </div>
         </div>
-      </LandSection>
+      </section>
 
-      {/* ── How it works ───────────────────────────────────────────────── */}
+      {/* ── How It Works ───────────────────────────────────────────────── */}
       <LandSection id="how-it-works" kicker="How it works" title="From listing to handover in four steps" flipBg>
         <div className="how-grid">
           <HowStep
@@ -112,55 +106,43 @@ export default function Landing() {
         </div>
       </LandSection>
 
-      {/* ── Ecosystem ──────────────────────────────────────────────────── */}
-      <LandSection id="ecosystem" kicker="Ecosystem" title="Three kinds of organisations, one network">
+      {/* ── Key Features / Ecosystem ───────────────────────────────────── */}
+      <LandSection id="features" kicker="Key features" title="Three organisation types, one network, verifiable trust">
         <p className="land-lede">
           Every account is both buyer and supplier. The same factory that broadcasts a
           request at noon can fulfil a neighbour's request at two.
         </p>
         <div className="feature-grid three-col">
-          <EcoCard
+          <FeatureCard
             icon={<Factory size={22} />}
             title="Factory / Manufacturing Unit"
             text="Keeps production spares, sells dead stock, and buys urgently when a line stops."
+            accent="factory"
           />
-          <EcoCard
+          <FeatureCard
             icon={<Package size={22} />}
             title="Spare-parts Dealer"
             text="Lists shelf stock with photos and freshness badges. Broadcasts bring buyers with a confirmed need."
+            accent="dealer"
           />
-          <EcoCard
+          <FeatureCard
             icon={<Wrench size={22} />}
-            title="Repair & Maintenance Workshop"
+            title="Repair &amp; Maintenance Workshop"
             text="Offers reconditioned parts and repair services; sources hard-to-find spares from the cluster."
+            accent="repair"
           />
         </div>
-        <div className="ecosystem-note">
-          <ShieldCheck size={18} />
-          <span>
-            Administrator access is separate and protected. New organisations are approved
-            by an administrator before they can trade.
-          </span>
+
+        <div className="trust-badges">
+          <TrustBadge icon={<ShieldCheck size={20} />} title="Administered onboarding" text="Registration, email verification and administrator approval — trading unlocks only after all three." />
+          <TrustBadge icon={<RefreshCw size={20} />} title="Freshness badges" text="Each listing shows when its owner last verified the stock is really on the shelf — verified recently, verified, or outdated." />
+          <TrustBadge icon={<Star size={20} />} title="Ratings at handover" text="Every completed handover closes with a 1–5 star rating, building an organisation-level reliability record." />
+          <TrustBadge icon={<Handshake size={20} />} title="Contact privacy" text="Contact details stay hidden until a reservation is made. Discovery never exposes who holds what until both sides commit." />
         </div>
       </LandSection>
 
-      {/* ── Trust ──────────────────────────────────────────────────────── */}
-      <LandSection id="trust" kicker="Trust" title="Verified organisations, verifiable stock" flipBg>
-        <p className="land-lede">
-          Every organisation registers with its category and location, verifies its email
-          with a one-time code, and is approved by a platform administrator before it can
-          list or claim parts.
-        </p>
-        <div className="feature-grid two-col">
-          <MiniFeature icon={<ShieldCheck size={20} />} title="Administered onboarding" text="Registration, email verification and administrator approval — trading unlocks only after all three." />
-          <MiniFeature icon={<RefreshCw size={20} />} title="Freshness badges" text="Each listing shows when its owner last verified the stock is really on the shelf — verified recently, verified, or outdated." />
-          <MiniFeature icon={<Star size={20} />} title="Ratings at handover" text="Every completed handover closes with a 1–5 star rating, building an organisation-level reliability record." />
-          <MiniFeature icon={<Handshake size={20} />} title="Contact privacy" text="Contact details stay hidden until a reservation is made. Discovery never exposes who holds what until both sides commit." />
-        </div>
-      </LandSection>
-
-      {/* ── Final CTA ──────────────────────────────────────────────────── */}
-      <section className="cta-band section">
+      {/* ── Get Started CTA ────────────────────────────────────────────── */}
+      <section className="cta-band section" id="get-started">
         <div className="container">
           <h2>Put the cluster's shelves to work.</h2>
           <p>
@@ -177,6 +159,9 @@ export default function Landing() {
           </div>
         </div>
       </section>
+
+      {/* ── Footer ─────────────────────────────────────────────────────── */}
+      <Footer />
     </div>
   );
 }
@@ -197,16 +182,6 @@ function LandSection({ id, kicker, title, children, flipBg }) {
   );
 }
 
-function ProblemCard({ icon, title, text }) {
-  return (
-    <div className="feature-card">
-      <div className="ico bad">{icon}</div>
-      <h3>{title}</h3>
-      <p>{text}</p>
-    </div>
-  );
-}
-
 function HowStep({ n, icon, title, text }) {
   return (
     <div className="how-step">
@@ -220,9 +195,9 @@ function HowStep({ n, icon, title, text }) {
   );
 }
 
-function EcoCard({ icon, title, text }) {
+function FeatureCard({ icon, title, text, accent }) {
   return (
-    <div className="feature-card">
+    <div className={`feature-card accent-${accent}`}>
       <div className="ico">{icon}</div>
       <h3>{title}</h3>
       <p>{text}</p>
@@ -230,9 +205,9 @@ function EcoCard({ icon, title, text }) {
   );
 }
 
-function MiniFeature({ icon, title, text }) {
+function TrustBadge({ icon, title, text }) {
   return (
-    <div className="mini-feature">
+    <div className="trust-badge">
       <div className="mini-ico">{icon}</div>
       <div>
         <h3>{title}</h3>
@@ -241,4 +216,3 @@ function MiniFeature({ icon, title, text }) {
     </div>
   );
 }
-

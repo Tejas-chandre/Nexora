@@ -54,7 +54,6 @@ function publicUser(u) {
     lng: u.lng,
     onboarded: u.onboarded,
     email_verified: u.email_verified,
-    approvalStatus: u.approvalStatus,
   };
 }
 
@@ -84,15 +83,6 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-function approvalGate(u) {
-  if (u.role === 'admin') return null;
-  if (!u.email_verified) return 'Verify your email to continue.';
-  if (!u.onboarded) return 'organisation_onboarding';
-  if (u.approvalStatus === 'pending') return 'Your organisation is awaiting administrator approval.';
-  if (u.approvalStatus === 'rejected') return 'Your organisation registration was rejected. Contact the administrator.';
-  return null;
-}
-
 /* ── Register ─────────────────────────────────────────────────────────── */
 
 router.post('/register', async (req, res) => {
@@ -116,8 +106,11 @@ router.post('/register', async (req, res) => {
       if (!existing.email_verified) {
         // unclaimed address — restart verification
         const code = String(Math.floor(100000 + Math.random() * 900000));
-        await sendMail({ to: mail, ...otpEmail(code) });
+        const mailResult = await sendMail({ to: mail, ...otpEmail(code) });
         otps.set(mail, { hash: code, expires: Date.now() + OTP_TTL_MS, attempts: 0 });
+        if (!mailResult.delivered) {
+          return res.json({ verificationRequired: true, devOtp: code });
+        }
         return res.json({ verificationRequired: true });
       }
       return res.status(409).json({ error: 'An account with this email already exists.' });
@@ -132,14 +125,18 @@ router.post('/register', async (req, res) => {
       contact_name: String(contactName || '').trim(),
       contact_phone: String(contactPhone || '').trim(),
       role: 'user',
-      approvalStatus: 'pending',
     });
 
     const code = String(Math.floor(100000 + Math.random() * 900000));
-    await sendMail({ to: mail, ...otpEmail(code) });
+    const mailResult = await sendMail({ to: mail, ...otpEmail(code) });
     otps.set(mail, { hash: code, expires: Date.now() + OTP_TTL_MS, attempts: 0 });
 
-    res.json({ verificationRequired: true });
+    // In development mode (no SMTP), include the OTP in response
+    if (!mailResult.delivered) {
+      res.json({ verificationRequired: true, devOtp: code });
+    } else {
+      res.json({ verificationRequired: true });
+    }
   } catch (err) {
     console.error('[auth/register]', err);
     res.status(500).json({ error: 'Registration failed. Try again.' });
@@ -156,9 +153,15 @@ router.post('/verify/request', async (req, res) => {
     if (user.email_verified) return res.json({ ok: true, already_verified: true });
 
     const code = String(Math.floor(100000 + Math.random() * 900000));
-    await sendMail({ to: mail, ...otpEmail(code) });
+    const mailResult = await sendMail({ to: mail, ...otpEmail(code) });
     otps.set(mail, { hash: code, expires: Date.now() + OTP_TTL_MS, attempts: 0 });
-    res.json({ ok: true });
+
+    // In development mode (no SMTP), include the OTP in response for display on verification page
+    if (!mailResult.delivered) {
+      res.json({ ok: true, devOtp: code });
+    } else {
+      res.json({ ok: true });
+    }
   } catch (err) {
     console.error('[auth/verify/request]', err);
     res.status(500).json({ error: 'Could not send the code. Try again.' });
@@ -222,10 +225,6 @@ router.post('/login', async (req, res) => {
     if (user.role !== 'admin') {
       if (!user.onboarded) {
         return res.json({ token: signToken(user), user: publicUser(user), next: 'onboarding' });
-      }
-      const gate = approvalGate(user);
-      if (gate && gate !== 'organisation_onboarding') {
-        return res.status(403).json({ error: gate, approval: user.approvalStatus });
       }
     }
 
@@ -314,4 +313,4 @@ router.post('/onboarding', requireUser, async (req, res) => {
   }
 });
 
-module.exports = { router, requireUser, requireAdmin, publicUser, approvalGate };
+module.exports = { router, requireUser, requireAdmin, publicUser };

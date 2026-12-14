@@ -37,9 +37,8 @@ export default function Footer() {
           <div>
             <h4>Resources</h4>
             <a href="#how-it-works">How it works</a>
-            <a href="#ecosystem">Ecosystem</a>
-            <a href="#trust">Trust &amp; verification</a>
-            <a href="#impact">Impact</a>
+            <a href="#features">Key features</a>
+            <a href="#get-started">Get started</a>
           </div>
         </div>
         <div className="footer-bottom">

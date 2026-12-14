@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { MailCheck } from 'lucide-react';
 
-import AuthLayout from '../layouts/AuthLayout.jsx';
+import AuthCenteredLayout from '../layouts/AuthCenteredLayout.jsx';
 import OtpInput from '../components/ui/OtpInput.jsx';
 import Alert from '../components/ui/Alert.jsx';
 
@@ -22,12 +22,14 @@ export default function VerifyEmail() {
   const { enablePreview } = usePreview();
 
   const email = location.state?.email || '';
+  const initialDevOtp = location.state?.devOtp || null;
 
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [resending, setResending] = useState(false);
   const [resent, setResent] = useState(false);
   const [err, setErr] = useState(null);
+  const [devOtp, setDevOtp] = useState(initialDevOtp);
 
   async function submit(e) {
     e?.preventDefault();
@@ -59,9 +61,13 @@ export default function VerifyEmail() {
     setErr(null);
     setResending(true);
     setResent(false);
+    setDevOtp(null);
 
     try {
-      await requestVerificationOtp(email);
+      const data = await requestVerificationOtp(email);
+      if (data?.devOtp) {
+        setDevOtp(data.devOtp);
+      }
       setResent(true);
     } catch (error) {
       setErr(error);
@@ -71,7 +77,7 @@ export default function VerifyEmail() {
   }
 
   return (
-    <AuthLayout
+    <AuthCenteredLayout
       title="Verify your email"
       lede={
         email
@@ -84,6 +90,18 @@ export default function VerifyEmail() {
           Opened this page directly?{' '}
           <Link to="/register">Register first</Link> — verification starts after
           registration.
+        </Alert>
+      )}
+
+      {devOtp && !resent && (
+        <Alert kind="ok">
+          <div className="mb-2">Development mode — your verification code:</div>
+          <div className="p-2 bg-muted rounded text-mono text-lg font-mono">
+            <strong>{devOtp}</strong>
+          </div>
+          <div className="mt-2 text-sm muted">
+            Enter this 6-digit code below. This is shown only in development (no SMTP configured).
+          </div>
         </Alert>
       )}
 
@@ -127,6 +145,11 @@ export default function VerifyEmail() {
       {resent && !err && (
         <Alert kind="ok">
           A new code is on its way. Check your inbox.
+          {devOtp && (
+            <div className="mt-2 p-2 bg-muted rounded text-mono text-sm">
+              Dev OTP: <strong>{devOtp}</strong>
+            </div>
+          )}
         </Alert>
       )}
 
@@ -146,6 +169,6 @@ export default function VerifyEmail() {
           Change email / re-register
         </Link>
       </div>
-    </AuthLayout>
+    </AuthCenteredLayout>
   );
 }

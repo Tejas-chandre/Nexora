@@ -9,8 +9,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { LogIn, ArrowRight } from 'lucide-react';
-import AuthLayout from '../layouts/AuthLayout.jsx';
-import AuthVisualScene from '../three/AuthVisualScene.jsx';
+import AuthCenteredLayout from '../layouts/AuthCenteredLayout.jsx';
 import Field from '../components/ui/Field.jsx';
 import Alert from '../components/ui/Alert.jsx';
 import { loginWithPassword } from '../services/authApi';
@@ -45,10 +44,9 @@ export default function Login() {
   }
 
   return (
-    <AuthLayout
+    <AuthCenteredLayout
       title="Sign in"
       lede="Access your organisation's inventory, requests and reservations."
-      visual={<AuthVisualScene />}
     >
       <form onSubmit={submit} noValidate>
         <Field label="Work email" id="login-email" required>
@@ -114,6 +112,6 @@ export default function Login() {
           public admin registration.
         </span>
       </div>
-    </AuthLayout>
+    </AuthCenteredLayout>
   );
 }

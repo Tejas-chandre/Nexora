@@ -2,8 +2,7 @@
  * Core HTTP client.
  *
  * Single place that knows about fetch, base paths, auth headers and error
- * shapes. Auth/token logic lives in services/authApi.js; feature modules
- * import from those, never from fetch directly.
+ * shapes. Auth/token logic lives in services/authApi.js.
  */
 
 const TOKEN_KEY = 'ispp.token';
@@ -56,19 +55,28 @@ export class ApiError extends Error {
 async function request(path, { method = 'GET', body, form } = {}) {
   const headers = {};
   const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
 
   let payload;
+
   if (form) {
-    payload = form; // FormData: browser sets content-type + boundary
+    payload = form;
   } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
     payload = JSON.stringify(body);
   }
 
   let res;
+
   try {
-    res = await fetch(path, { method, headers, body: payload });
+    res = await fetch(path, {
+      method,
+      headers,
+      body: payload,
+    });
   } catch {
     throw new ApiError(
       'Cannot reach the server. Check that the backend is running and try again.',
@@ -79,6 +87,7 @@ async function request(path, { method = 'GET', body, form } = {}) {
 
   let data = null;
   const text = await res.text();
+
   if (text) {
     try {
       data = JSON.parse(text);
@@ -94,13 +103,132 @@ async function request(path, { method = 'GET', body, form } = {}) {
       data
     );
   }
+
   return data;
+}
+
+/**
+ * Server-Sent Events POST.
+ * Calls onDelta(text) as the response streams.
+ */
+async function stream(path, body, { onDelta, signal } = {}) {
+  const headers = {
+    'Content-Type': 'application/json',
+  };
+
+  const token = getToken();
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let res;
+
+  try {
+    res = await fetch(path, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch {
+    throw new ApiError(
+      'Cannot reach the server. Check that the backend is running and try again.',
+      0,
+      null
+    );
+  }
+
+  if (!res.ok) {
+    let data = {};
+
+    try {
+      data = await res.json();
+    } catch {
+      /* non-JSON error body */
+    }
+
+    throw new ApiError(
+      (data && data.error) || `Request failed (${res.status})`,
+      res.status,
+      data
+    );
+  }
+
+  if (!res.body) {
+    throw new ApiError(
+      'Streaming is not supported by this browser.',
+      res.status,
+      null
+    );
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+
+  let buffer = '';
+  let full = '';
+
+  for (;;) {
+    const { done, value } = await reader.read();
+
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+
+      const raw = line.slice(5).trim();
+
+      if (!raw) continue;
+
+      let msg;
+
+      try {
+        msg = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+
+      if (msg && msg.delta !== undefined) {
+        full += msg.delta;
+
+        if (onDelta) {
+          onDelta(msg.delta);
+        }
+      }
+
+      if (msg && msg.error) {
+        throw new Error(msg.error);
+      }
+
+      if (msg && msg.done) {
+        return full;
+      }
+    }
+  }
+
+  return full;
 }
 
 export const http = {
   get: (path) => request(path),
-  post: (path, body) => request(path, { method: 'POST', body }),
-  postForm: (path, form) => request(path, { method: 'POST', form }),
-  patch: (path, body) => request(path, { method: 'PATCH', body }),
-  del: (path) => request(path, { method: 'DELETE' }),
+
+  post: (path, body) =>
+    request(path, { method: 'POST', body }),
+
+  postForm: (path, form) =>
+    request(path, { method: 'POST', form }),
+
+  patch: (path, body) =>
+    request(path, { method: 'PATCH', body }),
+
+  del: (path) =>
+    request(path, { method: 'DELETE' }),
+
+  stream,
 };

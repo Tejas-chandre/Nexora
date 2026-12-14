@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
-import AuthLayout from '../layouts/AuthLayout.jsx';
+import AuthCenteredLayout from '../layouts/AuthCenteredLayout.jsx';
 import Field from '../components/ui/Field.jsx';
 import Alert from '../components/ui/Alert.jsx';
 import { resetPassword } from '../services/authApi';
@@ -41,10 +41,9 @@ export default function ResetPassword() {
   }
 
   return (
-    <AuthLayout
+    <AuthCenteredLayout
       title="Choose a new password"
       lede="Pick a strong password — at least 8 characters."
-      visual={null}
     >
       {!token && !done && (
         <Alert kind="warn">
@@ -108,6 +107,6 @@ export default function ResetPassword() {
           </button>
         </form>
       )}
-    </AuthLayout>
+    </AuthCenteredLayout>
   );
 }

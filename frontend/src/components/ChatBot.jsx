@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '../lib/api';
-import { get } from '../lib/auth';
+﻿import { useEffect, useMemo, useRef, useState } from 'react';
+import { http, getStoredUser } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import {
   Bot, X, Mic, Volume2, VolumeX, Send, Trash2, Loader2, ThumbsUp, ThumbsDown, Brain,
 } from 'lucide-react';
@@ -43,7 +43,8 @@ export default function ChatBot() {
       !!(window.SpeechRecognition || window.webkitSpeechRecognition),
     [],
   );
-  const authUser = get().user;
+  const { user } = useAuth();
+  const authUser = user || getStoredUser();
 
   const messagesRef = useRef([]);
   const voiceEnabledRef = useRef(voiceEnabled);
@@ -134,13 +135,13 @@ export default function ChatBot() {
     try {
       let full;
       try {
-        full = await api.stream('/api/chat/stream', { messages: clean }, {
+        full = await http.stream('/api/chat/stream', { messages: clean }, {
           onDelta: (d) => patchMsg(id, (m) => ({ ...m, content: m.content + d })),
         });
       } catch (sseErr) {
         if (sseErr && sseErr.status === 404) {
           // Fall back to the non-streaming route on older backends.
-          const d = await api.post('/api/chat', { messages: clean });
+          const d = await http.post('/api/chat', { messages: clean });
           full = (d && d.reply) || '';
         } else {
           throw sseErr;
@@ -168,7 +169,7 @@ export default function ChatBot() {
     if (!m || !m.content || m.feedback) return;
     const question = (list[index - 1] && list[index - 1].content) || '';
     try {
-      await api.post('/api/chat/feedback', { question, answer: m.content, helpful });
+      await http.post('/api/chat/feedback', { question, answer: m.content, helpful });
       setMsgs(list.map((msg, i) => (
         i === index ? { ...msg, feedback: helpful ? 'helpful' : 'unhelpful' } : msg
       )));
@@ -179,7 +180,7 @@ export default function ChatBot() {
 
   const loadMemories = async () => {
     try {
-      const d = await api.get('/api/chat/memory');
+      const d = await http.get('/api/chat/memory');
       setMemories(d.memory || []);
     } catch {
       setMemories([]);
@@ -196,7 +197,7 @@ export default function ChatBot() {
     const content = note.trim();
     if (!content) return;
     try {
-      await api.post('/api/chat/memory', { content, kind: 'fact' });
+      await http.post('/api/chat/memory', { content, kind: 'fact' });
       setNote('');
       await loadMemories();
     } catch (err) {
@@ -207,7 +208,7 @@ export default function ChatBot() {
   const deleteMyData = async () => {
     if (!window.confirm('Delete your saved chat history and memories? This cannot be undone.')) return;
     try {
-      await api.del('/api/chat/memory');
+      await http.del('/api/chat/memory');
       setMemories([]);
       setError('');
     } catch (err) {
@@ -381,7 +382,7 @@ export default function ChatBot() {
                 {m.role === 'assistant' && m.content && m.id !== streamingId && (
                   <div className="chatbot-feedback">
                     {m.feedback ? (
-                      <span className="chatbot-feedback__done">Thank you — noted.</span>
+                      <span className="chatbot-feedback__done">Thank you â€” noted.</span>
                     ) : (
                       <>
                         <button
@@ -439,7 +440,7 @@ export default function ChatBot() {
                     if (e.key === 'Enter') saveMemoryNote();
                   }}
                   maxLength={200}
-                  placeholder="Note to remember, e.g. “I work with hydraulic pumps”"
+                  placeholder="Note to remember, e.g. â€œI work with hydraulic pumpsâ€"
                   aria-label="Note to remember"
                 />
                 <button
@@ -470,7 +471,7 @@ export default function ChatBot() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={onKey}
-              placeholder="Type a question or tap the mic…"
+              placeholder="Type a question or tap the micâ€¦"
               aria-label="Message the assistant"
               disabled={loading}
             />
@@ -516,3 +517,4 @@ export default function ChatBot() {
     </>
   );
 }
+

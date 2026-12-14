@@ -1,0 +1,108 @@
+.auth-centered-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  padding: var(--space-lg) var(--space-md);
+}
+
+.auth-centered-header {
+  position: absolute;
+  top: var(--space-lg);
+  left: var(--space-lg);
+  z-index: 10;
+}
+
+.auth-centered-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  text-decoration: none;
+  color: var(--color-fg);
+  font-family: var(--font-heading);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  transition: opacity var(--transition-fast);
+}
+
+.auth-centered-brand:hover {
+  opacity: 0.8;
+}
+
+.auth-centered-brand svg {
+  width: 36px;
+  height: 36px;
+  color: var(--color-accent);
+}
+
+.auth-centered-main {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.auth-centered-card {
+  width: 100%;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2xl) var(--space-xl);
+  box-shadow: var(--shadow-xl);
+}
+
+.auth-centered-head {
+  text-align: center;
+  margin-bottom: var(--space-xl);
+}
+
+.auth-centered-title {
+  font-family: var(--font-heading);
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  color: var(--color-fg);
+  margin: 0 0 var(--space-sm);
+  letter-spacing: -0.02em;
+}
+
+.auth-centered-lede {
+  font-size: var(--text-base);
+  color: var(--color-muted);
+  margin: 0;
+  line-height: 1.6;
+}
+
+.auth-centered-body {
+  width: 100%;
+}
+
+.auth-centered-footer {
+  margin-top: var(--space-xl);
+  text-align: center;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 640px) {
+  .auth-centered-page {
+    padding: var(--space-md);
+  }
+
+  .auth-centered-header {
+    position: static;
+    margin-bottom: var(--space-lg);
+  }
+
+  .auth-centered-card {
+    padding: var(--space-xl) var(--space-lg);
+  }
+
+  .auth-centered-title {
+    font-size: var(--text-xl);
+  }
+}

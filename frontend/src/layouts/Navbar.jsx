@@ -38,12 +38,10 @@ export default function Navbar({ isPublic }) {
         <div className={`nav-links${open ? ' open' : ''}`} id="navLinks">
           {isPublic ? (
             <>
-              <a className="nav-link" href="#problem">Problem</a>
+              <a className="nav-link" href="#intro">What we do</a>
               <a className="nav-link" href="#how-it-works">How it works</a>
-              <a className="nav-link" href="#ecosystem">Ecosystem</a>
-              <a className="nav-link" href="#discovery">Discovery</a>
-              <a className="nav-link" href="#trust">Trust</a>
-              <a className="nav-link" href="#impact">Impact</a>
+              <a className="nav-link" href="#features">Key features</a>
+              <a className="nav-link" href="#get-started">Get started</a>
             </>
           ) : (
             LINKS(user?.role).map((item) => (

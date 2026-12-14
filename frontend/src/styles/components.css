@@ -1596,6 +1596,115 @@ a.entity-row:hover { text-decoration: none; }
 .spin-ico { animation: spin 0.9s linear infinite; }
 
 /* ============================================================
+   Auth centered layout (new - replaces split-screen for auth pages)
+   ============================================================ */
+
+.auth-centered-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-0);
+  color: var(--text-1);
+  padding: var(--s-6) var(--s-4);
+}
+
+.auth-centered-header {
+  position: absolute;
+  top: var(--s-6);
+  left: var(--s-6);
+  z-index: 10;
+}
+
+.auth-centered-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  text-decoration: none;
+  color: var(--text-1);
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  transition: opacity var(--t-fast);
+}
+
+.auth-centered-brand:hover {
+  opacity: 0.8;
+}
+
+.auth-centered-brand svg {
+  width: 36px;
+  height: 36px;
+  color: var(--accent);
+}
+
+.auth-centered-main {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.auth-centered-card {
+  width: 100%;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--s-7) var(--s-6);
+  box-shadow: var(--shadow-2);
+}
+
+.auth-centered-head {
+  text-align: center;
+  margin-bottom: var(--s-6);
+}
+
+.auth-centered-title {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 4vw, 36px);
+  font-weight: 700;
+  color: var(--text-1);
+  margin: 0 0 var(--s-2);
+  letter-spacing: -0.02em;
+}
+
+.auth-centered-lede {
+  font-size: 15px;
+  color: var(--text-2);
+  margin: 0;
+  line-height: 1.6;
+}
+
+.auth-centered-body {
+  width: 100%;
+}
+
+.auth-centered-footer {
+  margin-top: var(--s-6);
+  text-align: center;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .auth-centered-page {
+    padding: var(--s-4);
+  }
+
+  .auth-centered-header {
+    position: static;
+    margin-bottom: var(--s-5);
+  }
+
+  .auth-centered-card {
+    padding: var(--s-5) var(--s-4);
+  }
+}
+
+/* ============================================================
    Landing extras (beyond base hero)
    ============================================================ */
 
@@ -1807,6 +1916,74 @@ a.entity-row:hover { text-decoration: none; }
 .impact-item span { font-size: 13.5px; color: var(--text-2); }
 
 .center-wrap { justify-content: center; }
+
+/* Intro section */
+.intro-content {
+  max-width: 760px;
+  margin: 0 auto;
+  text-align: center;
+}
+.intro-content h2 {
+  font-size: clamp(28px, 4vw, 40px);
+  margin-bottom: var(--s-4);
+}
+.intro-content p {
+  font-size: 16px;
+  color: var(--text-2);
+  line-height: 1.7;
+  margin-bottom: var(--s-4);
+  max-width: 62ch;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Feature cards with accent colors */
+.feature-card.accent-factory .ico {
+  background: rgba(124, 184, 245, 0.15);
+  border-color: rgba(124, 184, 245, 0.4);
+  color: var(--info);
+}
+.feature-card.accent-dealer .ico {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.feature-card.accent-repair .ico {
+  background: rgba(52, 211, 153, 0.15);
+  border-color: rgba(52, 211, 153, 0.4);
+  color: var(--ok);
+}
+
+/* Trust badges */
+.trust-badges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--s-4);
+  margin-top: var(--s-6);
+}
+.trust-badge {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-2);
+}
+.trust-badge .mini-ico {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: var(--r-md);
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.trust-badge h3 { font-size: 15px; margin-bottom: 4px; }
+.trust-badge p { font-size: 13px; color: var(--text-2); }
 
 @media (prefers-reduced-motion: reduce) {
   .drawer { animation: none; }

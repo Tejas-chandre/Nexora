@@ -1,7 +1,6 @@
 const mongoose = require('mongoose');
 
 const ORG_TYPES = ['factory', 'dealer', 'repair_shop', 'admin'];
-const APPROVAL_STATUSES = ['pending', 'approved', 'rejected'];
 
 const userSchema = new mongoose.Schema(
   {
@@ -21,11 +20,9 @@ const userSchema = new mongoose.Schema(
     lng: { type: Number, default: null },
     email_verified: { type: Boolean, default: false },
     onboarded: { type: Boolean, default: false },
-    approvalStatus: { type: String, enum: APPROVAL_STATUSES, default: 'pending', index: true },
-    approvalNote: { type: String, default: '' },
-    approved_at: { type: Date, default: null },
     reset_token: { type: String, default: null },
     reset_token_expires: { type: Date, default: null },
+    created_by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     created_at: { type: Date, default: Date.now },
   },
   { timestamps: false, toJSON: { virtuals: true }, toObject: { virtuals: true } }
@@ -37,4 +34,3 @@ userSchema.virtual('id').get(function () {
 
 module.exports = mongoose.model('User', userSchema);
 module.exports.ORG_TYPES = ORG_TYPES;
-module.exports.APPROVAL_STATUSES = APPROVAL_STATUSES;

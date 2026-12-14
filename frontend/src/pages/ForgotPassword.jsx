@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { KeyRound } from 'lucide-react';
-import AuthLayout from '../layouts/AuthLayout.jsx';
+import AuthCenteredLayout from '../layouts/AuthCenteredLayout.jsx';
 import Field from '../components/ui/Field.jsx';
 import Alert from '../components/ui/Alert.jsx';
 import { requestPasswordReset } from '../services/authApi';
@@ -32,10 +32,9 @@ export default function ForgotPassword() {
   }
 
   return (
-    <AuthLayout
+    <AuthCenteredLayout
       title="Reset your password"
       lede="Enter your work email and we'll send a reset link."
-      visual={null}
     >
       {sent ? (
         <Alert kind="ok">
@@ -81,6 +80,6 @@ export default function ForgotPassword() {
           ← Back to sign in
         </Link>
       </div>
-    </AuthLayout>
+    </AuthCenteredLayout>
   );
 }
