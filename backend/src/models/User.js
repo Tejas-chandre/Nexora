@@ -20,6 +20,7 @@ const userSchema = new mongoose.Schema(
     lng: { type: Number, default: null },
     email_verified: { type: Boolean, default: false },
     onboarded: { type: Boolean, default: false },
+    suspended: { type: Boolean, default: false },
     reset_token: { type: String, default: null },
     reset_token_expires: { type: Date, default: null },
     created_by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },

@@ -2,13 +2,13 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
 import {
   LayoutDashboard, Boxes, Search, Siren, Inbox, Handshake, ReceiptText,
-  Bell, Building2, ShieldCheck, Menu, X,
+  Bell, Building2, ShieldCheck, Menu, X, Radio,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { usePreview } from '../context/PreviewContext';
 import { useApiRequest } from '../hooks/useApiRequest';
-import { getHealth } from '../services/catalogApi';
+import { getHealth, getUnreadCount } from '../services/catalogApi';
 import { Alert } from '../components/ui/Alert.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
 import { Spinner } from '../components/ui/Spinner.jsx';
@@ -16,6 +16,7 @@ import { Spinner } from '../components/ui/Spinner.jsx';
 const NAV = [
   { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/inventory', icon: Boxes, label: 'Inventory' },
+  { to: '/broadcasts', icon: Radio, label: 'Broadcast' },
   { to: '/discover', icon: Search, label: 'Discover' },
   { to: '/requests', icon: Siren, label: 'Requests' },
   { to: '/offers', icon: Inbox, label: 'Offers' },
@@ -41,6 +42,17 @@ export default function AppLayout() {
   }, [location.pathname]);
 
   const health = useApiRequest(getHealth);
+  const unread = useApiRequest(getUnreadCount, { skip: !user || preview });
+
+  // Poll the unread count so the topbar badge tracks activity across pages.
+  useEffect(() => {
+    if (!user || preview) return undefined;
+    const t = setInterval(() => unread.reload(), 30000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, preview]);
+
+  const unreadCount = unread.data?.count ?? 0;
 
   return (
     <div className="app-shell">
@@ -141,8 +153,21 @@ export default function AppLayout() {
             <Menu size={18} />
           </button>
           <div className="app-topbar-org clamp-1">{user?.org_name || user?.email || '—'}</div>
-          <NavLink to="/notifications" className="btn small ghost" aria-label="Notifications">
+          <NavLink to="/notifications" className="btn small ghost" style={{ position: 'relative' }} aria-label="Notifications">
             <Bell size={17} />
+            {unreadCount > 0 && (
+              <span
+                className="notif-count"
+                style={{
+                  position: 'absolute', top: 2, right: 2,
+                  background: 'var(--accent)', color: '#0b0d12',
+                  fontSize: 10, fontWeight: 700, lineHeight: 1,
+                  padding: '2px 5px', borderRadius: 999,
+                }}
+              >
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
           </NavLink>
         </header>
 

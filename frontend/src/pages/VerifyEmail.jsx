@@ -44,7 +44,7 @@ export default function VerifyEmail() {
 
       if (data?.token) {
         setSession(data.token, data.user);
-        nav('/onboarding');
+        nav(data.user?.onboarded ? '/dashboard' : '/onboarding');
       } else {
         setErr(new Error('Verification response was incomplete. Please try again.'));
       }

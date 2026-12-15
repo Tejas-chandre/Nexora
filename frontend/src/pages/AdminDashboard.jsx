@@ -1,24 +1,24 @@
 /**
  * Admin console — cluster analytics from GET /api/admin/summary and the
- * organisation registry from GET /api/admin/users, with the live
- * approve/reject workflow for pending organisations.
+ * organisation registry from GET /api/admin/users, with live
+ * suspend/reactivate controls. Organisations are active from onboarding;
+ * administrators only intervene for security (suspension).
  */
 
 import { useCallback, useState } from 'react';
 import {
-  ShieldCheck, Boxes, Siren, Timer, TrendingUp, Building2, ClipboardCheck, Users, Check, X,
+  ShieldCheck, Boxes, Siren, Timer, TrendingUp, Building2, ClipboardCheck, Users, Check, Ban,
 } from 'lucide-react';
 import { useApiRequest } from '../hooks/useApiRequest';
-import { getAdminSummary, getAdminUsers, adminApprove, adminReject } from '../services/catalogApi';
+import { getAdminSummary, getAdminUsers, adminSuspend, adminReactivate } from '../services/catalogApi';
 import EmptyState from '../components/ui/EmptyState.jsx';
 import Alert from '../components/ui/Alert.jsx';
 import Spinner from '../components/ui/Spinner.jsx';
 
 function statusBadge(u) {
   if (u.role === 'admin') return <span className="badge">admin</span>;
-  if (u.approvalStatus === 'approved') return <span className="badge ok">approved</span>;
-  if (u.approvalStatus === 'rejected') return <span className="badge err">rejected</span>;
-  return <span className="badge warn">review pending</span>;
+  if (u.suspended) return <span className="badge err">suspended</span>;
+  return <span className="badge ok">active</span>;
 }
 
 export default function AdminDashboard({ initialTab = 'overview' }) {
@@ -37,8 +37,8 @@ export default function AdminDashboard({ initialTab = 'overview' }) {
       setBusyId(u.id);
       setActionError(null);
       try {
-        if (action === 'approve') await adminApprove(u.id);
-        else await adminReject(u.id);
+        if (action === 'suspend') await adminSuspend(u.id);
+        else await adminReactivate(u.id);
         reloadUsers();
       } catch (err) {
         setActionError(err.message || 'Action failed');
@@ -55,15 +55,16 @@ export default function AdminDashboard({ initialTab = 'overview' }) {
         <div>
           <h1>Admin console</h1>
           <p className="sub">
-            Cluster-wide analytics, organisation registry and the verification queue.
+            Cluster-wide analytics and the organisation registry — active
+            organisations can be suspended for security reasons.
           </p>
         </div>
         <div className="tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'overview'} className={`tab${tab === 'overview' ? ' on' : ''}`} onClick={() => setTab('overview')}>
             Overview
           </button>
-          <button role="tab" aria-selected={tab === 'approvals'} className={`tab${tab === 'approvals' ? ' on' : ''}`} onClick={() => setTab('approvals')}>
-            Approvals
+          <button role="tab" aria-selected={tab === 'organisations'} className={`tab${tab === 'organisations' ? ' on' : ''}`} onClick={() => setTab('organisations')}>
+            Organisations
           </button>
         </div>
       </div>
@@ -146,7 +147,7 @@ export default function AdminDashboard({ initialTab = 'overview' }) {
         </>
       )}
 
-      {tab === 'approvals' && (
+      {tab === 'organisations' && (
         <>
           {actionError && <Alert kind="err">{actionError}</Alert>}
           {users.loading ? (
@@ -178,24 +179,25 @@ export default function AdminDashboard({ initialTab = 'overview' }) {
                       <td data-label="Listings">{u.parts ?? 0}</td>
                       <td data-label="Status">{statusBadge(u)}</td>
                       <td data-label="Actions">
-                        {u.role !== 'admin' && u.approvalStatus !== 'approved' && (
+                        {u.role !== 'admin' && (
                           <div className="row wrap">
-                            <button
-                              className="btn small"
-                              disabled={busyId === u.id}
-                              onClick={() => act(u, 'approve')}
-                              title="Approve organisation"
-                            >
-                              <Check size={14} /> Approve
-                            </button>
-                            {u.approvalStatus !== 'rejected' && (
+                            {u.suspended ? (
+                              <button
+                                className="btn small"
+                                disabled={busyId === u.id}
+                                onClick={() => act(u, 'reactivate')}
+                                title="Reactivate organisation"
+                              >
+                                <Check size={14} /> Reactivate
+                              </button>
+                            ) : (
                               <button
                                 className="btn small ghost"
                                 disabled={busyId === u.id}
-                                onClick={() => act(u, 'reject')}
-                                title="Reject organisation"
+                                onClick={() => act(u, 'suspend')}
+                                title="Suspend organisation"
                               >
-                                <X size={14} /> Reject
+                                <Ban size={14} /> Suspend
                               </button>
                             )}
                           </div>

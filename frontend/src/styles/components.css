@@ -1352,6 +1352,8 @@ a.entity-row:hover { text-decoration: none; }
 
 /* Feed cards (broadcasts / reservations / offers) */
 .feed-card { margin-bottom: var(--s-3); }
+.notif-card { margin-bottom: var(--s-3); cursor: pointer; }
+.notif-card.unread { border-left: 3px solid var(--accent); }
 .offer-match { border-color: var(--accent-line); }
 .offer-group-head {
   font-size: 14px;
@@ -1477,9 +1479,37 @@ a.entity-row:hover { text-decoration: none; }
 .auth-back { display: inline-block; margin-bottom: var(--s-5); }
 .auth-links {
   display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: var(--s-2);
+  justify-content: center;
+  gap: 14px;
+  width: 100%;
   margin-top: var(--s-4);
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.auth-links > a,
+.auth-links > span {
+  flex-shrink: 0;
+}
+
+.auth-links .organisation-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.auth-links .organisation-link a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.auth-links svg {
+  flex-shrink: 0;
 }
 .auth-note {
   margin-top: var(--s-4);

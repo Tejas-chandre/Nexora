@@ -4,10 +4,10 @@
  */
 
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Boxes, PackagePlus, RefreshCw, Pencil, ImageOff } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
+import { Boxes, PackagePlus, RefreshCw, Pencil, ImageOff, Trash2 } from 'lucide-react';
 import { useApiRequest } from '../hooks/useApiRequest';
-import { getMyParts, verifyPart } from '../services/catalogApi';
+import { getMyParts, verifyPart, deletePart } from '../services/catalogApi';
 import { StatusBadge } from '../components/ui/Badge.jsx';
 import EmptyState from '../components/ui/EmptyState.jsx';
 import Spinner from '../components/ui/Spinner.jsx';
@@ -17,6 +17,8 @@ export default function Inventory() {
   const { data, error, loading, reload } = useApiRequest(getMyParts);
   const [verifyMsg, setVerifyMsg] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const location = useLocation();
+  const added = location.state?.added;
 
   const parts = data?.parts || [];
 
@@ -26,6 +28,20 @@ export default function Inventory() {
     try {
       await verifyPart(p.id);
       setVerifyMsg({ ok: true, text: `Re-verified "${p.name}".` });
+      reload();
+    } catch (e) {
+      setVerifyMsg({ ok: false, text: e.message });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function remove(p) {
+    setBusyId(p.id);
+    setVerifyMsg(null);
+    try {
+      await deletePart(p.id);
+      setVerifyMsg({ ok: true, text: `Deleted "${p.name}".` });
       reload();
     } catch (e) {
       setVerifyMsg({ ok: false, text: e.message });
@@ -44,11 +60,17 @@ export default function Inventory() {
             what nearby organisations can find and reserve from you.
           </p>
         </div>
-        <Link to="/inventory/new" className="btn">
-          <PackagePlus size={16} /> Add part
-        </Link>
+        <div className="row">
+          <button className="btn secondary" onClick={reload} disabled={loading}>
+            <RefreshCw size={16} className={loading ? 'spin-ico' : ''} /> Refresh
+          </button>
+          <Link to="/inventory/new" className="btn">
+            <PackagePlus size={16} /> Add part
+          </Link>
+        </div>
       </div>
 
+      {added && <Alert kind="ok">Added "{added}" to your inventory.</Alert>}
       {error && <Alert kind="err">{error.message}</Alert>}
       {verifyMsg && <Alert kind={verifyMsg.ok ? 'ok' : 'err'}>{verifyMsg.text}</Alert>}
 
@@ -103,6 +125,15 @@ export default function Inventory() {
                 >
                   <RefreshCw size={13} className={busyId === p.id ? 'spin-ico' : ''} />
                   {busyId === p.id ? 'Verifying…' : 'Re-verify'}
+                </button>
+                <button
+                  className="btn small danger"
+                  onClick={() => {
+                    if (window.confirm(`Delete "${p.name}"? This cannot be undone.`)) remove(p);
+                  }}
+                  disabled={busyId === p.id}
+                >
+                  <Trash2 size={13} />
                 </button>
               </div>
               <span className="meta">

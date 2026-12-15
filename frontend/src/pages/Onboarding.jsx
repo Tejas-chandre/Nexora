@@ -4,7 +4,7 @@
  */
 
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { Building2, MapPin } from 'lucide-react';
 import AuthLayout from '../layouts/AuthLayout.jsx';
 import Field from '../components/ui/Field.jsx';
@@ -15,6 +15,8 @@ import { useAuth } from '../context/AuthContext';
 export default function Onboarding() {
   const { user } = useAuth();
   const nav = useNavigate();
+
+  if (user?.onboarded) return <Navigate to="/dashboard" replace />;
 
   const [form, setForm] = useState({
     orgName: user?.org_name || '',
@@ -42,7 +44,7 @@ export default function Onboarding() {
         lat: form.lat === '' ? undefined : Number(form.lat),
         lng: form.lng === '' ? undefined : Number(form.lng),
       });
-      nav('/verification-pending');
+      nav('/dashboard');
     } catch (e2) {
       setErr(e2);
     } finally {

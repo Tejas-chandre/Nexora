@@ -17,6 +17,8 @@ const STATUS_KIND = {
   approved: 'ok',
   rejected: 'bad',
   verified: 'ok',
+  accepted: 'ok',
+  withdrawn: 'bad',
 };
 
 export function StatusBadge({ status }) {

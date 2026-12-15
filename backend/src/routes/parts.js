@@ -41,6 +41,7 @@ function publicPart(part, ownerName) {
   const f = freshnessOf(plain);
   return {
     ...plain,
+    id: plain._id != null ? String(plain._id) : undefined,
     owner_name: ownerName || 'Unknown',
     freshness: f.label,
     photo: plain.photo || undefined,
@@ -49,9 +50,8 @@ function publicPart(part, ownerName) {
 
 const router = express.Router();
 
-router.post('/', upload.single('photo'), async (req, res) => {
-  const user = requireUser(req, res);
-  if (!user) return;
+router.post('/', requireUser, upload.single('photo'), async (req, res) => {
+  const user = req.user;
   try {
     const b = req.body || {};
     if (!String(b.name || '').trim()) return res.status(400).json({ error: 'name required' });
@@ -83,9 +83,8 @@ router.post('/', upload.single('photo'), async (req, res) => {
   }
 });
 
-router.get('/', async (req, res) => {
-  const user = requireUser(req, res);
-  if (!user) return;
+router.get('/', requireUser, async (req, res) => {
+  const user = req.user;
   try {
     const filter = user.role === 'admin' ? {} : { owner_id: user._id };
     const parts = await Part.find(filter).sort({ created_at: -1 }).lean();
@@ -99,9 +98,8 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.get('/nearby', async (req, res) => {
-  const user = requireUser(req, res);
-  if (!user) return;
+router.get('/nearby', requireUser, async (req, res) => {
+  const user = req.user;
   try {
     const SearchLog = require('../models/SearchLog');
     const query = String(req.query.q || '').trim().slice(0, 120);
@@ -142,9 +140,8 @@ router.get('/nearby', async (req, res) => {
   }
 });
 
-router.get('/:id', async (req, res) => {
-  const user = requireUser(req, res);
-  if (!user) return;
+router.get('/:id', requireUser, async (req, res) => {
+  const user = req.user;
   try {
     const part = await Part.findById(req.params.id).lean();
     if (!part) return res.status(404).json({ error: 'Part not found' });
@@ -156,9 +153,8 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-router.post('/:id/verify', async (req, res) => {
-  const user = requireUser(req, res);
-  if (!user) return;
+router.post('/:id/verify', requireUser, async (req, res) => {
+  const user = req.user;
   try {
     const part = await Part.findById(req.params.id);
     if (!part) return res.status(404).json({ error: 'Part not found' });
@@ -178,9 +174,8 @@ router.post('/:id/verify', async (req, res) => {
   }
 });
 
-router.patch('/:id', async (req, res) => {
-  const user = requireUser(req, res);
-  if (!user) return;
+router.patch('/:id', requireUser, upload.single('photo'), async (req, res) => {
+  const user = req.user;
   try {
     const part = await Part.findById(req.params.id);
     if (!part || String(part.owner_id) !== String(user._id)) {
@@ -195,12 +190,62 @@ router.patch('/:id', async (req, res) => {
       part.qty_unknown = b.qty_unknown === true || b.qty_unknown === 'true';
       part.call_to_confirm = part.qty_unknown;
     }
+    if (b.condition != null && ['new', 'used_good', 'used_fair', 'reconditioned'].includes(b.condition)) {
+      part.condition = b.condition;
+    }
+    if (b.status != null && ['available', 'reserved', 'unavailable'].includes(b.status)) {
+      part.status = b.status;
+    }
+    if (req.file) {
+      const prev = part.photo;
+      part.photo = `/uploads/${req.file.filename}`;
+      if (prev && prev !== part.photo) {
+        try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(prev))); } catch { /* file already gone */ }
+      }
+    } else if (b.photo !== undefined) {
+      if (b.photo === '' || b.photo === null || b.photo === 'remove') {
+        if (part.photo) {
+          try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(part.photo))); } catch { /* file already gone */ }
+          part.set('photo', undefined, { strict: false });
+        }
+      } else {
+        const safe = safePhoto(req);
+        if (safe !== null && safe !== part.photo) {
+          const prev = part.photo;
+          part.photo = safe;
+          if (prev) {
+            try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(prev))); } catch { /* file already gone */ }
+          }
+        }
+      }
+    }
     part.last_verified_at = new Date();
     await part.save();
     res.json({ ok: true, part: publicPart(part.toJSON(), user.org_name) });
   } catch (err) {
     console.error('[parts/patch]', err);
     res.status(500).json({ error: 'Could not update the part.' });
+  }
+});
+
+router.delete('/:id', requireUser, async (req, res) => {
+  const user = req.user;
+  try {
+    const part = await Part.findById(req.params.id);
+    if (!part || String(part.owner_id) !== String(user._id)) {
+      return res.status(403).json({ error: 'Not your listing' });
+    }
+    const Reservation = require('../models/Reservation');
+    const active = await Reservation.findOne({ part_id: part._id, status: 'active' }).lean();
+    if (active) return res.status(409).json({ error: 'This part has an active reservation. Cancel it before deleting.' });
+    await part.deleteOne();
+    if (part.photo) {
+      try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(part.photo))); } catch { /* file already gone */ }
+    }
+    res.json({ ok: true, deleted: part._id });
+  } catch (err) {
+    console.error('[parts/delete]', err);
+    res.status(500).json({ error: 'Could not delete the part.' });
   }
 });
 

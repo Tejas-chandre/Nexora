@@ -13,7 +13,6 @@ import VerifyEmail from './pages/VerifyEmail.jsx';
 import ForgotPassword from './pages/ForgotPassword.jsx';
 import ResetPassword from './pages/ResetPassword.jsx';
 import Onboarding from './pages/Onboarding.jsx';
-import VerificationPending from './pages/VerificationPending.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Inventory from './pages/Inventory.jsx';
 import AddPart from './pages/AddPart.jsx';
@@ -23,6 +22,7 @@ import PartDetail from './pages/PartDetail.jsx';
 import EmergencyRequest from './pages/EmergencyRequest.jsx';
 import IncomingRequests from './pages/IncomingRequests.jsx';
 import Offers from './pages/Offers.jsx';
+import Broadcasts from './pages/Broadcasts.jsx';
 import Reservations from './pages/Reservations.jsx';
 import Transactions from './pages/Transactions.jsx';
 import Notifications from './pages/Notifications.jsx';
@@ -49,7 +49,6 @@ export default function App() {
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/onboarding" element={<Onboarding />} />
-          <Route path="/verification-pending" element={<VerificationPending />} />
 
           {/* Authenticated application */}
           <Route element={<ProtectedRoute />}>
@@ -63,6 +62,7 @@ export default function App() {
               <Route path="/requests/new" element={<EmergencyRequest />} />
               <Route path="/requests" element={<IncomingRequests />} />
               <Route path="/offers" element={<Offers />} />
+              <Route path="/broadcasts" element={<Broadcasts />} />
               <Route path="/reservations" element={<Reservations />} />
               <Route path="/transactions" element={<Transactions />} />
               <Route path="/notifications" element={<Notifications />} />
@@ -74,7 +74,6 @@ export default function App() {
           <Route element={<AdminRoute />}>
             <Route element={<AppLayout />}>
               <Route path="/admin" element={<AdminDashboard />} />
-              <Route path="/admin/approvals" element={<AdminDashboard initialTab="approvals" />} />
             </Route>
           </Route>
 

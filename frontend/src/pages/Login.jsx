@@ -35,7 +35,8 @@ export default function Login() {
     try {
       const d = await loginWithPassword(email.trim(), password);
       setSession(d.token, d.user);
-      nav(from, { replace: true });
+      const dest = d.next === 'onboarding' || d.user?.onboarded === false ? '/onboarding' : from;
+      nav(dest, { replace: true });
     } catch (e2) {
       setErr(e2);
     } finally {
@@ -97,11 +98,13 @@ export default function Login() {
         <Link to="/forgot-password" className="small">
           Forgot password?
         </Link>
+
         <span className="faint">·</span>
-        <span className="small muted">
-          New organisation?{' '}
+
+        <span className="small muted organisation-link">
+          New organisation?{" "}
           <Link to="/register">
-            Register <ArrowRight size={13} style={{ verticalAlign: '-2px' }} />
+            Register <ArrowRight size={13} />
           </Link>
         </span>
       </div>

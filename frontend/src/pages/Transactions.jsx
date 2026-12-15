@@ -1,115 +1,164 @@
 /**
- * Transactions — completed handovers and the ratings trail.
- * Live from GET /api/requests/mine (closed + picked_up) and
- * GET /api/requests/ratings for the received-rating view.
+ * Transactions — completed deals, from GET /api/transactions (buyer view) and
+ * GET /api/transactions/supplier (supplier view). Completed records only: a
+ * deal reaches "completed" when its picked-up reservation is finalised, so a
+ * submitted or merely accepted offer never appears here.
  */
 
 import { useState } from 'react';
-import { ReceiptText } from 'lucide-react';
+import { Receipt } from 'lucide-react';
 import { useApiRequest } from '../hooks/useApiRequest';
-import { getMyRequests, getRatings } from '../services/catalogApi';
-import { StatusBadge } from '../components/ui/Badge.jsx';
+import {
+  getMyTransactions,
+  getSupplierTransactions,
+} from '../services/catalogApi';
 import EmptyState from '../components/ui/EmptyState.jsx';
 import Alert from '../components/ui/Alert.jsx';
 import Spinner from '../components/ui/Spinner.jsx';
 
+const PAGE = 10;
+
 export default function Transactions() {
-  const reqs = useApiRequest(getMyRequests);
-  const ratings = useApiRequest(() => getRatings());
+  const [tab, setTab] = useState('purchases');
+  const [q, setQ] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [applied, setApplied] = useState({ q: '', from: '', to: '' });
+  const [page, setPage] = useState(0);
 
-  const [tab, setTab] = useState('closed'); // closed | received
+  const params = { ...applied, limit: PAGE, skip: page * PAGE };
+  const purchases = useApiRequest(() => getMyTransactions(params), {
+    skip: tab !== 'purchases',
+    deps: [tab, applied, page],
+  });
+  const sales = useApiRequest(() => getSupplierTransactions(params), {
+    skip: tab !== 'sales',
+    deps: [tab, applied, page],
+  });
 
-  const closed = (reqs.data?.requests || []).filter((r) =>
-    ['closed', 'picked_up'].includes(r.status)
-  );
-  const ratingsList = ratings.data?.ratings || [];
+  const req = tab === 'purchases' ? purchases : sales;
+  const list = req.data?.transactions || [];
+  const total = req.data?.total || 0;
+
+  function apply() {
+    setPage(0);
+    setApplied({ q, from, to });
+  }
 
   return (
     <div>
       <div className="page-head">
         <div>
           <h1>Transactions</h1>
-          <p className="sub">
-            Completed handovers involving your organisation, with the ratings trail.
-          </p>
+          <p className="sub">Completed deals — purchases you closed, or sales your stock fulfilled.</p>
         </div>
         <div className="tabs" role="tablist">
           <button
             role="tab"
-            aria-selected={tab === 'closed'}
-            className={`tab${tab === 'closed' ? ' on' : ''}`}
-            onClick={() => setTab('closed')}
+            aria-selected={tab === 'purchases'}
+            className={`tab${tab === 'purchases' ? ' on' : ''}`}
+            onClick={() => {
+              setTab('purchases');
+              setPage(0);
+            }}
           >
-            My handovers
+            Purchases
           </button>
           <button
             role="tab"
-            aria-selected={tab === 'received'}
-            className={`tab${tab === 'received' ? ' on' : ''}`}
-            onClick={() => setTab('received')}
+            aria-selected={tab === 'sales'}
+            className={`tab${tab === 'sales' ? ' on' : ''}`}
+            onClick={() => {
+              setTab('sales');
+              setPage(0);
+            }}
           >
-            Ratings trail
+            Sales
           </button>
         </div>
       </div>
 
-      {reqs.error && <Alert kind="err">{reqs.error.message}</Alert>}
+      <div className="panel mt-4">
+        <div className="row wrap" style={{ gap: 8 }}>
+          <input
+            className="input"
+            placeholder="Search part / part no / reference…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && apply()}
+          />
+          <input type="date" className="input" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
+          <input type="date" className="input" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
+          <button className="btn small" onClick={apply}>
+            Filter
+          </button>
+        </div>
+      </div>
 
-      {tab === 'closed' ? (
-        reqs.loading ? (
-          <Spinner label="Loading handovers…" />
-        ) : closed.length === 0 ? (
-          <EmptyState icon={ReceiptText} title="No completed handovers yet">
-            Once a reserved part is picked up and closed, the transaction and its
-            rating appear here.
-          </EmptyState>
-        ) : (
-          closed.map((r) => (
-            <div key={r.id} className="entity-row">
-              <div className="entity-main">
-                <div className="entity-title">{r.name}</div>
-                <div className="entity-sub">
-                  {[r.brand, r.part_no].filter(Boolean).join(' · ')}
-                </div>
-                <div className="tiny faint mt-2">
-                  {r.picked_up_at
-                    ? `Picked up ${new Date(r.picked_up_at).toLocaleString()}`
-                    : 'Awaiting pickup confirmation'}
-                  {r.closed_at ? ` · closed ${new Date(r.closed_at).toLocaleString()}` : ''}
-                </div>
-              </div>
-              <div className="entity-side">
-                <StatusBadge status={r.status} />
-              </div>
-            </div>
-          ))
-        )
-      ) : ratings.loading ? (
-        <Spinner label="Loading ratings…" />
-      ) : ratingsList.length === 0 ? (
-        <EmptyState icon={ReceiptText} title="No ratings yet">
-          Ratings from completed handovers build your organisation's reliability
-          record across the cluster.
+      {req.error && <Alert kind="err">{req.error.message}</Alert>}
+
+      {req.loading ? (
+        <Spinner label="Loading transactions…" />
+      ) : list.length === 0 ? (
+        <EmptyState
+          icon={Receipt}
+          title={
+            applied.q || applied.from || applied.to
+              ? 'No transactions match your filters'
+              : tab === 'purchases'
+                ? 'No completed purchases yet'
+                : 'No completed sales yet'
+          }
+        >
+          {tab === 'purchases'
+            ? 'Deals you complete from offers show up here with the counterparty and totals.'
+            : 'When a buyer completes a deal on one of your parts, it is recorded here with their details.'}
         </EmptyState>
       ) : (
-        ratingsList.map((rt) => (
-          <div key={rt.id} className="entity-row">
-            <div className="entity-main">
-              <div className="entity-title">{rt.request_name || 'Handover'}</div>
-              {rt.comment && <div className="entity-sub">"{rt.comment}"</div>}
-              <div className="tiny faint mt-2">
-                {new Date(rt.created_at).toLocaleString()}
-                {rt.rated_org ? ` · rated ${rt.rated_org.org_name}` : ''}
+        <>
+          {list.map((t) => (
+            <div key={t.id} className="panel feed-card">
+              <div className="row between wrap">
+                <div className="entity-title mono">{t.reference}</div>
+                <span className="badge ok">Completed</span>
+              </div>
+              <div className="entity-sub mt-2">
+                <b>{t.part_name || 'Part'}</b>
+                {t.part_no ? ` (${t.part_no})` : ''} · × {t.quantity} @ ₹{t.unit_price} ={' '}
+                <b>₹{t.total}</b>
+              </div>
+              <div className="row between wrap mt-2">
+                <span className="tiny faint">
+                  {tab === 'purchases' ? 'Sold by' : 'Bought by'}:{' '}
+                  {t.counterparty
+                    ? `${t.counterparty.org_name}${t.counterparty.city ? `, ${t.counterparty.city}` : ''}`
+                    : '—'}
+                </span>
+                <span className="tiny faint">
+                  {t.completed_at ? new Date(t.completed_at).toLocaleString() : ''}
+                </span>
               </div>
             </div>
-            <div className="entity-side">
-              <span className="stars-static" aria-label={`${rt.stars} of 5 stars`}>
-                {'★'.repeat(rt.stars)}
-                <span className="faint">{'★'.repeat(5 - rt.stars)}</span>
-              </span>
+          ))}
+
+          <div className="row between wrap">
+            <span className="tiny faint">
+              {list.length} of {total}
+            </span>
+            <div className="row">
+              <button className="btn small secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>
+                Previous
+              </button>
+              <button
+                className="btn small secondary"
+                disabled={(page + 1) * PAGE >= total}
+                onClick={() => setPage(page + 1)}
+              >
+                Next
+              </button>
             </div>
           </div>
-        ))
+        </>
       )}
     </div>
   );

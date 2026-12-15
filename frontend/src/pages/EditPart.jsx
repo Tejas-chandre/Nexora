@@ -6,10 +6,23 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Save } from 'lucide-react';
 import { useApiRequest } from '../hooks/useApiRequest';
-import { getMyParts, updatePart } from '../services/catalogApi';
+import { getMyParts, updatePart, updatePartForm } from '../services/catalogApi';
 import Field from '../components/ui/Field.jsx';
 import Alert from '../components/ui/Alert.jsx';
 import Spinner from '../components/ui/Spinner.jsx';
+import PhotoInput from '../components/ui/PhotoInput.jsx';
+
+const CONDITIONS = [
+  ['new', 'New'],
+  ['used_good', 'Used — good'],
+  ['used_fair', 'Used — fair'],
+  ['reconditioned', 'Reconditioned'],
+];
+const STATUSES = [
+  ['available', 'Available'],
+  ['reserved', 'Reserved'],
+  ['unavailable', 'Unavailable'],
+];
 
 export default function EditPart() {
   const { id } = useParams();
@@ -17,6 +30,8 @@ export default function EditPart() {
   const { data, error, loading } = useApiRequest(getMyParts);
   const [busy, setBusy] = useState(false);
   const [saveErr, setSaveErr] = useState(null);
+  const [file, setFile] = useState(null);
+  const [removePhoto, setRemovePhoto] = useState(false);
 
   const part = data?.parts?.find((p) => p.id === id);
 
@@ -29,6 +44,8 @@ export default function EditPart() {
     brand: part?.brand ?? '',
     qty: part?.qty ?? '',
     qty_unknown: !!part?.qty_unknown,
+    condition: part?.condition ?? 'used_good',
+    status: part?.status ?? 'available',
   };
 
   const set = (k) => (e) =>
@@ -42,13 +59,29 @@ export default function EditPart() {
     setSaveErr(null);
     setBusy(true);
     try {
-      await updatePart(id, {
+      const base = {
         name: f.name,
         part_no: f.part_no,
         brand: f.brand,
         qty: f.qty_unknown ? undefined : f.qty,
         qty_unknown: f.qty_unknown,
-      });
+        condition: f.condition,
+        status: f.status,
+      };
+
+      if (file) {
+        const fd = new FormData();
+        for (const [k, v] of Object.entries(base)) {
+          if (v !== undefined) fd.append(k, v);
+        }
+        fd.append('photo', file);
+        await updatePartForm(id, fd);
+      } else if (removePhoto) {
+        await updatePart(id, { ...base, photo: 'remove' });
+      } else {
+        await updatePart(id, base);
+      }
+
       nav('/inventory');
     } catch (e2) {
       setSaveErr(e2);
@@ -117,6 +150,53 @@ export default function EditPart() {
             </label>
           </div>
         </div>
+
+        <div className="form-grid">
+          <Field label="Condition" id="ep-cond">
+            <select id="ep-cond" className="select" value={f.condition} onChange={set('condition')}>
+              {CONDITIONS.map(([v, l]) => (
+                <option key={v} value={v}>{l}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Availability" id="ep-status">
+            <select id="ep-status" className="select" value={f.status} onChange={set('status')}>
+              {STATUSES.map(([v, l]) => (
+                <option key={v} value={v}>{l}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
+
+        {part?.photo && !removePhoto && (
+          <div className="field">
+            <label>Current photo</label>
+            <img src={part.photo} alt={f.name} style={{ maxWidth: 160, borderRadius: 'var(--r-md)', border: '1px solid var(--line-strong)' }} />
+          </div>
+        )}
+
+        <PhotoInput
+          file={file}
+          onChange={(v) => {
+            setFile(v);
+            if (v) setRemovePhoto(false);
+          }}
+          label={file ? 'New photo (replaces current)' : 'Replace photo (optional, max 5 MB)'}
+        />
+
+        {part?.photo && (
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={removePhoto}
+              onChange={(e) => {
+                setRemovePhoto(e.target.checked);
+                if (e.target.checked) setFile(null);
+              }}
+            />
+            Remove photo
+          </label>
+        )}
 
         {saveErr && <Alert kind="err">{saveErr.message}</Alert>}
 

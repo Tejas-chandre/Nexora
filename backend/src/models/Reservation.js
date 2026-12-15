@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 
-const STATUSES = ['active', 'picked_up', 'expired'];
+const STATUSES = ['active', 'picked_up', 'expired', 'cancelled'];
 
 const reservationSchema = new mongoose.Schema(
   {
@@ -9,6 +9,13 @@ const reservationSchema = new mongoose.Schema(
     holder_org_id: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     code: { type: String, required: true },
     status: { type: String, enum: STATUSES, default: 'active', index: true },
+    // Marketplace deal fields (optional; legacy handover reservations leave these null).
+    buyer_org_id: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    supplier_org_id: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    offer_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Offer', default: null },
+    reserved_qty: { type: Number, default: null },
+    agreed_price: { type: Number, default: null },
+    delivery_mode: { type: String, enum: ['pickup', 'delivery'], default: 'pickup' },
     created_at: { type: Date, default: Date.now },
     expires_at: { type: Date, required: true },
   },

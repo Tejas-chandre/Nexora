@@ -54,6 +54,7 @@ function publicUser(u) {
     lng: u.lng,
     onboarded: u.onboarded,
     email_verified: u.email_verified,
+    suspended: !!u.suspended,
   };
 }
 
@@ -70,6 +71,9 @@ function requireUser(req, res, next) {
   User.findById(payload.sub)
     .then((user) => {
       if (!user) return res.status(401).json({ error: 'Account no longer exists.' });
+      if (user.suspended) {
+        return res.status(403).json({ error: 'Account suspended. Contact support.' });
+      }
       req.user = user;
       next();
     })
@@ -212,6 +216,12 @@ router.post('/login', async (req, res) => {
     }
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) return res.status(401).json({ error: 'Email or password is incorrect.' });
+
+    if (user.suspended) {
+      return res
+        .status(403)
+        .json({ error: 'Account suspended. Contact support.', suspended: true });
+    }
 
     if (!user.email_verified) {
       const code = String(Math.floor(100000 + Math.random() * 900000));

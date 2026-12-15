@@ -9,6 +9,38 @@ const Part = require('../models/Part');
 const User = require('../models/User');
 const { requireUser } = require('./auth');
 const { norm, haversineKm } = require('../utils');
+const { finalizeReservation } = require('../services/transaction');
+const { notify } = require('../services/notify');
+
+// Event A — fan a new request out to every eligible org except the creator.
+async function broadcastNewRequest(r) {
+  const [creator, eligible] = await Promise.all([
+    User.findById(r.org_id).select('org_name').lean(),
+    User.find({
+      role: 'user',
+      suspended: false,
+      onboarded: true,
+      email_verified: true,
+    })
+      .select('_id')
+      .where({ _id: { $ne: r.org_id } })
+      .lean(),
+  ]);
+  const label = [r.name, r.part_no].filter(Boolean).join(' · ');
+  const from = creator && creator.org_name ? `${creator.org_name} is looking for` : 'An organisation is looking for';
+  await Promise.all(
+    eligible.map((o) =>
+      notify(o._id, 'request_new', {
+        actorOrgId: r.org_id,
+        title: `New part request: ${label}`.slice(0, 140),
+        message:
+          `${from} ${label}${r.quantity > 1 ? ` (qty ${r.quantity})` : ''} — open a matching inventory item in Broadcast to reserve it.`.slice(0, 500),
+        requestId: r._id,
+        dedupeKey: `request-new:${r._id}`,
+      })
+    )
+  );
+}
 
 const router = express.Router();
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
@@ -79,6 +111,26 @@ router.post('/', requireUser, upload.single('photo'), async (req, res) => {
     const b = req.body || {};
     if (!String(b.name || '').trim()) return res.status(400).json({ error: 'name required' });
     const now = new Date();
+
+    const dupWindowMs = 5 * 60 * 1000;
+    const dup = await Request.findOne({
+      org_id: req.user._id,
+      name: String(b.name).trim(),
+      part_no: String(b.part_no || '').trim().toUpperCase(),
+      status: 'pending',
+      created_at: { $gte: new Date(now.getTime() - dupWindowMs) },
+    }).lean();
+    if (dup) {
+      return res.status(409).json({ error: 'An identical open request was just submitted', duplicate: publicReq(dup) });
+    }
+
+    const quantity = Math.max(1, parseInt(b.quantity, 10) || 1);
+    const conditionPreference = ['any', 'new', 'used_good', 'used_fair', 'reconditioned'].includes(b.condition_preference)
+      ? b.condition_preference
+      : 'any';
+    const reqLat = b.lat !== '' && b.lat != null ? Number(b.lat) : req.user.lat;
+    const reqLng = b.lng !== '' && b.lng != null ? Number(b.lng) : req.user.lng;
+
     const r = await Request.create({
       org_id: req.user._id,
       photo: req.file ? `/uploads/${req.file.filename}` : null,
@@ -86,12 +138,20 @@ router.post('/', requireUser, upload.single('photo'), async (req, res) => {
       part_no: String(b.part_no || '').trim().toUpperCase().slice(0, 60),
       brand: String(b.brand || '').trim().slice(0, 60),
       urgency: ['critical', 'high', 'normal'].includes(b.urgency) ? b.urgency : 'normal',
+      quantity,
+      specifications: String(b.specifications || '').trim().slice(0, 500),
+      condition_preference: conditionPreference,
+      city: String(b.city || req.user.city || '').trim().slice(0, 60),
+      area: String(b.area || req.user.area || '').trim().slice(0, 60),
+      lat: Number.isFinite(reqLat) ? reqLat : null,
+      lng: Number.isFinite(reqLng) ? reqLng : null,
       description: String(b.description || '').trim().slice(0, 500),
       deadline_hours: Math.min(72, Math.max(1, parseInt(b.deadline_hours, 10) || 4)),
       status: 'pending',
       created_at: now,
       found_at: null,
     });
+    broadcastNewRequest(r).catch((err) => console.error('[requests/broadcast-notify]', err));
     res.status(201).json({ ok: true, request: { ...publicReq(r), org: publicUser(req.user) } });
   } catch (err) {
     console.error('[requests/create]', err);
@@ -102,35 +162,70 @@ router.post('/', requireUser, upload.single('photo'), async (req, res) => {
 router.get('/broadcasts', requireUser, async (req, res) => {
   try {
     const user = req.user;
+    const now = new Date();
     const radiusKm = Math.min(50, Number(req.query.radius_km) || 20);
+    // Active pending requests from other orgs; unexpired check done in JS (deadline = created_at + deadline_hours).
     const open = await Request.find({ status: 'pending', org_id: { $ne: user._id } }).lean();
+    const filtered = open.filter((r) => {
+      const hours = r.deadline_hours || 0;
+      if (!hours) return true;
+      const expires = new Date(new Date(r.created_at || now).getTime() + hours * 60 * 60 * 1000);
+      return expires.getTime() > now.getTime();
+    });
+
+    // Search + filter params: q (name/part_no/brand free text), part_no, brand, urgency, city.
+    const q = norm(String(req.query.q || '').trim());
+    const partNo = norm(String(req.query.part_no || '').trim());
+    const brand = norm(String(req.query.brand || '').trim());
+    const urgency = String(req.query.urgency || '').trim();
+    const city = norm(String(req.query.city || req.query.location || '').trim());
+
     const myParts = await Part.find({ owner_id: user._id, status: 'available' }).lean();
     const myNorm = myParts.map((p) => ({ pno: norm(p.part_no), pnm: norm(p.name) }));
-    const orgIds = [...new Set(open.map((r) => String(r.org_id)))];
+    const orgIds = [...new Set(filtered.map((r) => String(r.org_id)))];
     const users = await usersByIds(orgIds);
-    const feeds = open
+
+    const feeds = filtered
       .map((r) => {
         const owner = users[String(r.org_id)];
+        const rLat = r.lat != null ? r.lat : owner && owner.lat != null ? owner.lat : null;
+        const rLng = r.lng != null ? r.lng : owner && owner.lng != null ? owner.lng : null;
         let distanceKm = null;
-        if (user.lat != null && owner && owner.lat != null) {
-          distanceKm = Math.round(haversineKm(user.lat, user.lng, owner.lat, owner.lng) * 10) / 10;
+        if (user.lat != null && rLat != null) {
+          distanceKm = Math.round(haversineKm(user.lat, user.lng, rLat, rLng) * 10) / 10;
         }
+        // Per-part match quality so the UI can flag "possible match — verification required".
         let matchCount = 0;
+        let exactMatch = false;
         if (myNorm.length) {
           const rn = norm(r.name);
           const rpn = norm(r.part_no);
           for (const m of myNorm) {
-            const hit =
+            const nameHit = rn && m.pnm && (m.pnm.includes(rn) || rn.includes(m.pnm));
+            const partNoHit = rpn && m.pno && m.pno === rpn;
+            const looseHit =
               (rpn && m.pno && (m.pno.includes(rpn) || rpn.includes(m.pno))) ||
-              (rn && m.pnm && (m.pnm.includes(rn) || rn.includes(m.pnm))) ||
               (rn && m.pnm && m.pnm.split(' ').filter((w) => w.length > 3).some((w) => rn.includes(w)));
-            if (hit) matchCount++;
+            const hit = partNoHit || nameHit || looseHit;
+            if (hit) {
+              matchCount++;
+              if (partNoHit && (nameHit || !rn)) exactMatch = true;
+            }
           }
         }
+        const conditionOk = !r.condition_preference || r.condition_preference === 'any' || myParts.some((p) => p.condition === r.condition_preference);
         const inRadius = distanceKm == null || distanceKm <= radiusKm;
-        return { ...publicReq(r), org: publicUser(owner), distance_km: distanceKm, in_radius: inRadius, matching_parts: matchCount };
+        return { ...publicReq(r), org: publicUser(owner), distance_km: distanceKm, in_radius: inRadius, matching_parts: matchCount, exact_match: exactMatch, condition_ok: conditionOk };
       })
       .filter((f) => f.in_radius)
+      .filter((f) => {
+        if (q && !(norm(f.name).includes(q) || norm(f.part_no).includes(q) || norm(f.brand).includes(q))) return false;
+        if (partNo && !norm(f.part_no).includes(partNo)) return false;
+        if (brand && !norm(f.brand).includes(brand)) return false;
+        if (urgency && f.urgency !== urgency) return false;
+        if (city && !norm(f.city).includes(city) && !norm(f.org?.city || '').includes(city)) return false;
+        return true;
+      })
       .sort((a, b) => b.matching_parts - a.matching_parts)
       .slice(0, 30);
     res.json({ broadcasts: feeds });
@@ -209,20 +304,61 @@ router.post('/:id/reserve', requireUser, async (req, res) => {
     if (String(request.org_id) === String(user._id)) {
       return res.status(400).json({ error: 'You cannot reserve for your own request' });
     }
+
+    // Quantity check — no overselling. If stock is unknown, allow it but flag the match for verification.
+    const reservedQty = Math.max(1, request.quantity || 1);
+    let stockOk = true;
+    let stockUnknown = false;
+    if (part.qty_unknown) {
+      stockUnknown = true;
+    } else if (part.qty != null && part.qty < reservedQty) {
+      stockOk = false;
+    }
+    if (!stockOk) {
+      return res.status(409).json({
+        error: 'Not enough available stock for the requested quantity',
+        requested_qty: reservedQty,
+        available_qty: part.qty,
+      });
+    }
+
+    // Compatibility: exact when part numbers agree (or names agree); otherwise a "possible match".
+    const pName = norm(part.name);
+    const pNo = norm(part.part_no);
+    const rName = norm(request.name);
+    const rNo = norm(request.part_no);
+    const exactPartNo = rNo && pNo && (pNo === rNo || pNo.includes(rNo) || rNo.includes(pNo));
+    const exactName = rName && pName && pName === rName;
+    const matchQuality = stockUnknown ? 'possible' : exactPartNo || exactName ? 'exact' : 'possible';
+
     const existing = await activeReservationForPart(part._id);
     if (existing) return res.status(409).json({ error: 'This part was just reserved by someone else' });
+    // Duplicate-reservation guard: this request may only be reserved once while active.
+    const dupForRequest = await Reservation.findOne({ request_id: request._id, status: 'active' });
+    if (dupForRequest) return res.status(409).json({ error: 'This request already has an active reservation' });
     const openReqForPart = await Request.findOne({
       reserved_part_id: part._id,
       status: { $nin: ['closed', 'picked_up'] },
     });
     if (openReqForPart) return res.status(409).json({ error: 'Part is already reserved for another request' });
 
+    // Atomic transition so two suppliers can never both claim the same available part.
     const now = new Date();
+    const claim = await Part.findOneAndUpdate(
+      { _id: part._id, status: 'available' },
+      { status: 'reserved' },
+      { new: true }
+    );
+    if (!claim) return res.status(409).json({ error: 'Part is no longer available' });
+
     const code = crypto.randomBytes(3).toString('hex').toUpperCase();
     const reservation = await Reservation.create({
       request_id: request._id,
       part_id: part._id,
       holder_org_id: user._id,
+      buyer_org_id: request.org_id,
+      supplier_org_id: user._id,
+      reserved_qty: reservedQty,
       code,
       status: 'active',
       created_at: now,
@@ -233,11 +369,34 @@ router.post('/:id/reserve', requireUser, async (req, res) => {
     request.reserved_at = reservation.created_at;
     request.found_at = request.found_at || reservation.created_at;
     await request.save();
-    part.status = 'reserved';
-    await part.save();
+
+    // Event C — notify both orgs. Buyer is notified with the supplier as actor; the supplier is
+    // notified with the buyer as actor so notify()'s self-skip does not swallow it.
+    const reqLabel = [request.name, request.part_no].filter(Boolean).join(' · ');
+    notify(request.org_id, 'reservation_created', {
+      actorOrgId: user._id,
+      title: `Your request "${reqLabel}" was reserved`.slice(0, 140),
+      message:
+        `${user.org_name || 'A supplier'} reserved ${part.name}${part.part_no ? ` (${part.part_no})` : ''} for your request.`.slice(0, 500),
+      requestId: request._id,
+      reservationId: reservation._id,
+      dedupeKey: `reservation-created:${reservation._id}`,
+    });
+    notify(user._id, 'reservation_created', {
+      actorOrgId: request.org_id,
+      title: `Reservation created for "${reqLabel}"`.slice(0, 140),
+      message:
+        `You reserved ${part.name}${part.part_no ? ` (${part.part_no})` : ''} — qty ${reservedQty} held for 120 minutes.`.slice(0, 500),
+      requestId: request._id,
+      reservationId: reservation._id,
+      dedupeKey: `reservation-created:${reservation._id}`,
+    });
 
     res.status(201).json({
       ok: true,
+      match_quality: matchQuality,
+      stock_unknown: stockUnknown,
+      reserved_qty: reservedQty,
       reservation: {
         ...reservation.toJSON(),
         holder: publicUserFull(user),
@@ -260,9 +419,14 @@ router.post('/:id/pickup', requireUser, async (req, res) => {
     if (req.user.role !== 'admin' && (!reservation || String(reservation.holder_org_id) !== String(req.user._id))) {
       return res.status(403).json({ error: 'Only the holding org or admin can mark pickup' });
     }
+    let deal = null;
     if (reservation) {
       reservation.status = 'picked_up';
       await reservation.save();
+      // A deal reservation (from an accepted offer) genuinely completes at pickup.
+      if (reservation.offer_id && reservation.buyer_org_id && reservation.supplier_org_id) {
+        deal = await finalizeReservation(reservation);
+      }
     }
     request.status = 'picked_up';
     request.picked_up_at = new Date();
@@ -272,7 +436,7 @@ router.post('/:id/pickup', requireUser, async (req, res) => {
     }
     const fresh = await Request.findById(request._id).lean();
     const org = await User.findById(fresh.org_id).lean();
-    res.json({ ok: true, request: { ...publicReq(fresh), org: publicUser(org) } });
+    res.json({ ok: true, request: { ...publicReq(fresh), org: publicUser(org) }, transaction: deal && deal.transaction ? deal.transaction : null });
   } catch (err) {
     console.error('[requests/pickup]', err);
     res.status(500).json({ error: 'Could not mark pickup.' });

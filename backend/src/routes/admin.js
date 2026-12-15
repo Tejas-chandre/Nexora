@@ -89,6 +89,7 @@ router.get('/users', requireUser, requireAdmin, async (req, res) => {
         role: u.role,
         email_verified: u.email_verified,
         onboarded: u.onboarded,
+        suspended: !!u.suspended,
         parts: countById[String(u._id)] || 0,
       })),
     });
@@ -98,5 +99,31 @@ router.get('/users', requireUser, requireAdmin, async (req, res) => {
   }
 });
 
+
+router.post('/users/:id/suspend', requireUser, requireAdmin, async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ error: 'Organisation not found.' });
+    user.suspended = true;
+    await user.save();
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[admin/suspend]', err);
+    res.status(500).json({ error: 'Could not suspend organisation.' });
+  }
+});
+
+router.post('/users/:id/reactivate', requireUser, requireAdmin, async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ error: 'Organisation not found.' });
+    user.suspended = false;
+    await user.save();
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[admin/reactivate]', err);
+    res.status(500).json({ error: 'Could not reactivate organisation.' });
+  }
+});
 
 module.exports = { router };

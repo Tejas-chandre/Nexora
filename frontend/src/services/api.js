@@ -97,11 +97,26 @@ async function request(path, { method = 'GET', body, form } = {}) {
   }
 
   if (!res.ok) {
-    throw new ApiError(
+    const err = new ApiError(
       (data && data.error) || `Request failed (${res.status})`,
       res.status,
       data
     );
+
+    if (res.status === 429) {
+      const retryAfter = res.headers.get('Retry-After');
+
+      if (retryAfter) err.retryAfter = Number(retryAfter) || null;
+
+      err.message =
+        data && data.error
+          ? data.error
+          : err.retryAfter
+            ? `Too many requests. Please try again in ${err.retryAfter}s.`
+            : 'Too many requests. Please try again later.';
+    }
+
+    throw err;
   }
 
   return data;
@@ -226,6 +241,9 @@ export const http = {
 
   patch: (path, body) =>
     request(path, { method: 'PATCH', body }),
+
+  patchForm: (path, form) =>
+    request(path, { method: 'PATCH', form }),
 
   del: (path) =>
     request(path, { method: 'DELETE' }),

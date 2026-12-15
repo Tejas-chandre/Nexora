@@ -40,11 +40,17 @@ export const getPart = (id) => http.get(`/api/parts/${id}`);
  */
 export const addPart = (form) => http.postForm('/api/parts', form);
 
-/** PATCH /api/parts/:id — edit listing fields. */
+/** PATCH /api/parts/:id — edit listing fields (JSON). */
 export const updatePart = (id, body) => http.patch(`/api/parts/${id}`, body);
+
+/** PATCH /api/parts/:id — edit listing fields with a photo (multipart form). */
+export const updatePartForm = (id, form) => http.patchForm(`/api/parts/${id}`, form);
 
 /** POST /api/parts/:id/verify — re-verify stock freshness. */
 export const verifyPart = (id, body = {}) => http.post(`/api/parts/${id}/verify`, body);
+
+/** DELETE /api/parts/:id — delete one of your own listings. */
+export const deletePart = (id) => http.del(`/api/parts/${id}`);
 
 /* ── Requests / marketplace (current backend: /api/requests) ───────────── */
 
@@ -54,9 +60,15 @@ export const getMyRequests = () => http.get('/api/requests/mine');
 /** POST /api/requests — create an emergency request (multipart, optional photo). */
 export const createRequest = (form) => http.postForm('/api/requests', form);
 
-/** GET /api/requests/broadcasts?radius_km — open requests from nearby orgs. */
-export const getBroadcasts = (radiusKm) =>
-  http.get(`/api/requests/broadcasts${json({ radius_km: radiusKm })}`);
+/**
+ * GET /api/requests/broadcasts — open requests from other orgs.
+ * Accepts an options object: { radius_km, q, part_no, brand, category, urgency, location }
+ * (all optional). Backward-compatible: also accepts a bare radius number.
+ */
+export const getBroadcasts = (opts) => {
+  const params = typeof opts === 'number' ? { radius_km: opts } : opts || {};
+  return http.get(`/api/requests/broadcasts${json(params)}`);
+};
 
 /** GET /api/requests/:id — request detail with contact reveal + reservation. */
 export const getRequest = (id) => http.get(`/api/requests/${id}`);
@@ -87,9 +99,64 @@ export const getAdminSummary = () => http.get('/api/admin/summary');
 /** GET /api/admin/users — organisation registry (admin token required). */
 export const getAdminUsers = () => http.get('/api/admin/users');
 
-/** POST /api/admin/users/:id/approve — approve a pending organisation. */
-export const adminApprove = (userId) => http.post(`/api/admin/users/${userId}/approve`, {});
+/** POST /api/admin/users/:id/suspend — suspend an organisation for security. */
+export const adminSuspend = (userId) => http.post(`/api/admin/users/${userId}/suspend`, {});
 
-/** POST /api/admin/users/:id/reject — reject a pending organisation. */
-export const adminReject = (userId, note = '') =>
-  http.post(`/api/admin/users/${userId}/reject`, { note });
+/** POST /api/admin/users/:id/reactivate — reactivate a suspended organisation. */
+export const adminReactivate = (userId) =>
+  http.post(`/api/admin/users/${userId}/reactivate`, {});
+
+/* ── Offers (current backend: /api/offers) ─────────────────────────────── */
+
+/** GET /api/offers/incoming — offers on my open requests. */
+export const getIncomingOffers = (requestId) =>
+  http.get(`/api/offers/incoming${json({ request_id: requestId })}`);
+
+/** GET /api/offers/mine — offers I submitted as a supplier. */
+export const getMyOffers = () => http.get('/api/offers/mine');
+
+/** POST /api/offers — submit an offer on someone else's request. */
+export const submitOffer = (body) => http.post('/api/offers', body);
+
+/** POST /api/offers/:id/accept — accept an offer (requester only). */
+export const acceptOffer = (id) => http.post(`/api/offers/${id}/accept`, {});
+
+/** POST /api/offers/:id/reject — reject an offer (requester only). */
+export const rejectOffer = (id) => http.post(`/api/offers/${id}/reject`, {});
+
+/** POST /api/offers/:id/withdraw — withdraw my offer (supplier only). */
+export const withdrawOffer = (id) => http.post(`/api/offers/${id}/withdraw`, {});
+
+/* ── Notifications (current backend: /api/notifications) ─────────────── */
+
+/** GET /api/notifications — my notification list (?limit, ?skip, ?unread). */
+export const getNotifications = ({ limit = 50, skip = 0, unread = false } = {}) =>
+  http.get(`/api/notifications${json({ limit, skip, unread: unread ? 'true' : undefined })}`);
+
+/** GET /api/notifications/unread-count — unread badge count. */
+export const getUnreadCount = () => http.get('/api/notifications/unread-count');
+
+/** POST /api/notifications/read-all — mark all as read. */
+export const markAllNotificationsRead = () => http.post('/api/notifications/read-all', {});
+
+/** POST /api/notifications/:id/read — mark one notification as read. */
+export const markNotificationRead = (id) => http.post(`/api/notifications/${id}/read`, {});
+
+/* ── Reservations (current backend: /api/reservations) ────────────────── */
+
+/** GET /api/reservations/mine — reservations I'm party to (?status). */
+export const getMyReservations = (status) =>
+  http.get(`/api/reservations/mine${json({ status })}`);
+
+/** POST /api/reservations/:id/cancel — cancel an active deal reservation. */
+export const cancelReservation = (id) => http.post(`/api/reservations/${id}/cancel`, {});
+
+/* ── Transactions (current backend: /api/transactions) ────────────────── */
+
+/** GET /api/transactions — my completed transactions as buyer (?q, ?from, ?to, ?limit, ?skip). */
+export const getMyTransactions = ({ q, from, to, limit = 20, skip = 0 } = {}) =>
+  http.get(`/api/transactions${json({ q, from, to, limit, skip })}`);
+
+/** GET /api/transactions/supplier — my completed transactions as supplier. */
+export const getSupplierTransactions = ({ q, from, to, limit = 20, skip = 0 } = {}) =>
+  http.get(`/api/transactions/supplier${json({ q, from, to, limit, skip })}`);

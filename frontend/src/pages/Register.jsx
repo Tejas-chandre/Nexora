@@ -233,7 +233,7 @@ export default function Register() {
       <div className="auth-note">
         <span className="tiny faint">
           After registration you'll confirm a six-digit code sent to your work email.
-          A platform administrator approves new organisations before trading begins.
+          Your organisation is active immediately once onboarding is complete.
         </span>
       </div>
     </AuthCenteredLayout>

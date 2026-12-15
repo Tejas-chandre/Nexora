@@ -4,7 +4,7 @@
     {
       "name": "sparepart-web",
       "runtimeExecutable": "cmd",
-      "runtimeArgs": ["/c", "cd /d C:\\Users\\Tejas\\OneDrive\\Desktop\\Spare_part-nexora-development\\frontend && npm run dev"],
+      "runtimeArgs": ["/c", "cd /d C:\\Users\\Tejas\\OneDrive\\Desktop\\spare_part\\frontend && npm run dev"],
       "port": 5174
     }
   ]

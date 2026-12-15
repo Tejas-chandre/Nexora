@@ -21,6 +21,10 @@ const { router: partsRouter } = require('./routes/parts');
 const { router: requestsRouter } = require('./routes/requests');
 const { router: adminRouter } = require('./routes/admin');
 const { router: chatRouter } = require('./routes/chat');
+const { router: offersRouter } = require('./routes/offers');
+const { router: notificationsRouter } = require('./routes/notifications');
+const { router: reservationsRouter } = require('./routes/reservations');
+const { router: transactionsRouter } = require('./routes/transactions');
 
 const app = express();
 
@@ -62,36 +66,69 @@ app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // --------------------------------------------------
-// BASIC API RATE LIMITER
+// API RATE LIMITER (tiered, in-memory)
+//
+// Strict tier for auth endpoints (brute-force / OTP spam defense),
+// generous tier for authenticated application traffic, health exempt.
 // --------------------------------------------------
 
 const hits = new Map();
 
 const RATE_LIMIT_WINDOW = 60 * 1000;
-const RATE_LIMIT_MAX = 20;
+const AUTH_STRICT_MAX = 10; // per 60s, per IP — login/register/OTP/reset
+const API_MAX = 120; // per 60s, per IP — all other /api routes
 
-app.use('/api', (req, res, next) => {
-  const key = req.ip || req.socket.remoteAddress;
+const STRICT_AUTH_PATHS = [
+  '/api/auth/register',
+  '/api/auth/login',
+  '/api/auth/verify/request',
+  '/api/auth/verify/confirm',
+  '/api/auth/password/forgot',
+  '/api/auth/password/reset',
+];
+
+// Tier-prefixed keys keep strict-auth and app budgets independent.
+function countHit(key, max, res) {
   const now = Date.now();
 
   let record = hits.get(key);
 
   if (!record || now - record.windowStart >= RATE_LIMIT_WINDOW) {
-    record = {
-      count: 0,
-      windowStart: now,
-    };
+    record = { count: 0, windowStart: now };
   }
 
   record.count += 1;
   hits.set(key, record);
 
-  if (record.count > RATE_LIMIT_MAX) {
+  if (record.count > max) {
+    const retryAfter = Math.ceil(
+      (record.windowStart + RATE_LIMIT_WINDOW - now) / 1000
+    );
+
+    res.setHeader('Retry-After', String(retryAfter));
+
     return res.status(429).json({
       success: false,
-      error: 'Too many requests. Please try again later.',
+      retryAfter,
+      error: `Rate limit reached. Please try again in ${retryAfter}s.`,
     });
   }
+
+  return null;
+}
+
+app.use('/api', (req, res, next) => {
+  const pathOnly = req.originalUrl.split('?')[0];
+
+  // Health pings never consume rate budget.
+  if (pathOnly === '/api/health') return next();
+
+  const ip = req.ip || req.socket.remoteAddress;
+  const strict = STRICT_AUTH_PATHS.includes(pathOnly);
+  const key = `${strict ? 'auth' : 'api'}:${ip}`;
+  const max = strict ? AUTH_STRICT_MAX : API_MAX;
+
+  if (countHit(key, max, res)) return;
 
   next();
 });
@@ -151,6 +188,10 @@ app.use('/api/parts', partsRouter);
 app.use('/api/requests', requestsRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/chat', chatRouter);
+app.use('/api/offers', offersRouter);
+app.use('/api/notifications', notificationsRouter);
+app.use('/api/reservations', reservationsRouter);
+app.use('/api/transactions', transactionsRouter);
 
 // --------------------------------------------------
 // 404 HANDLER
@@ -206,7 +247,7 @@ async function sweepExpired() {
     const expiredReservations = await Reservation.find({
       status: 'active',
       expires_at: { $lte: now },
-    }).select('_id request_id part_id');
+    }).select('_id request_id part_id reserved_qty');
 
     for (const reservation of expiredReservations) {
       // Update only if the reservation is still active.
@@ -235,15 +276,30 @@ async function sweepExpired() {
         }
       );
 
-      await Part.updateOne(
-        {
-          _id: reservation.part_id,
-          status: 'reserved',
-        },
-        {
-          $set: { status: 'available' },
+      // For deal reservations (qty was decremented at accept), restore stock on expiry.
+      if (reservation.reserved_qty != null && reservation.reserved_qty > 0) {
+        const partDoc = await Part.findById(reservation.part_id);
+        if (partDoc && partDoc.status === 'reserved') {
+          const op = { $set: { status: 'available' } };
+          if (!partDoc.qty_unknown && partDoc.qty != null) {
+            op.$inc = { qty: reservation.reserved_qty };
+          }
+          await Part.updateOne(
+            { _id: reservation.part_id, status: 'reserved' },
+            op
+          );
         }
-      );
+      } else {
+        await Part.updateOne(
+          {
+            _id: reservation.part_id,
+            status: 'reserved',
+          },
+          {
+            $set: { status: 'available' },
+          }
+        );
+      }
     }
 
     if (expiredReservations.length > 0) {

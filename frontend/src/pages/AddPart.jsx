@@ -47,8 +47,8 @@ export default function AddPart() {
     if (!form.qty_unknown) fd.append('qty', form.qty);
     if (file) fd.append('photo', file);
     try {
-      await addPart(fd);
-      nav('/inventory');
+      const res = await addPart(fd);
+      nav('/inventory', { state: { added: res?.part?.name || form.name.trim() } });
     } catch (e2) {
       setErr(e2);
     } finally {
