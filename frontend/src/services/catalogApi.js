@@ -49,6 +49,12 @@ export const updatePartForm = (id, form) => http.patchForm(`/api/parts/${id}`, f
 /** POST /api/parts/:id/verify — re-verify stock freshness. */
 export const verifyPart = (id, body = {}) => http.post(`/api/parts/${id}/verify`, body);
 
+/**
+ * POST /api/parts/:id/book — book (reserve) a listed part directly from discovery.
+ * body: { qty, agreed_price?, delivery_mode?, delivery_location?, notes? }
+ */
+export const bookPart = (id, body) => http.post(`/api/parts/${id}/book`, body);
+
 /** DELETE /api/parts/:id — delete one of your own listings. */
 export const deletePart = (id) => http.del(`/api/parts/${id}`);
 
@@ -110,19 +116,36 @@ export const adminReactivate = (userId) =>
 
 /** GET /api/offers/incoming — offers on my open requests. */
 export const getIncomingOffers = (requestId) =>
-  http.get(`/api/offers/incoming${json({ request_id: requestId })}`);
+  http.get(`/api/offers/incoming${json({ request_id: requestId })}`, { cache: 'no-store' });
 
 /** GET /api/offers/mine — offers I submitted as a supplier. */
-export const getMyOffers = () => http.get('/api/offers/mine');
+export const getMyOffers = () => http.get('/api/offers/mine', { cache: 'no-store' });
 
-/** POST /api/offers — submit an offer on someone else's request. */
+/** POST /api/offers — submit an offer on someone else's request (JSON body). */
 export const submitOffer = (body) => http.post('/api/offers', body);
 
-/** POST /api/offers/:id/accept — accept an offer (requester only). */
-export const acceptOffer = (id) => http.post(`/api/offers/${id}/accept`, {});
+/**
+ * POST /api/offers — submit an offer with an optional product photo (multipart form).
+ * fields: request_id, part_id, quantity, unit_price, condition, oem_no, brand,
+ * specifications, warranty, delivery_mode, est_delivery_days, description, photo
+ */
+export const submitOfferForm = (form) => http.postForm('/api/offers', form);
 
-/** POST /api/offers/:id/reject — reject an offer (requester only). */
-export const rejectOffer = (id) => http.post(`/api/offers/${id}/reject`, {});
+/** POST /api/offers/:id/accept — accept an offer (requester only, distinct from reserve). */
+export const acceptOffer = (id, body = {}) => http.post(`/api/offers/${id}/accept`, body);
+
+/** POST /api/offers/:id/reserve — reserve an accepted offer (requester only). */
+export const reserveOffer = (id) => http.post(`/api/offers/${id}/reserve`, {});
+
+/** POST /api/offers/:id/reject — reject an offer with optional reason (requester only). */
+export const rejectOffer = (id, reason) =>
+  http.post(`/api/offers/${id}/reject`, reason ? { reason } : {});
+
+/** POST /api/offers/:id/negotiate — submit a counteroffer (requester or supplier). */
+export const negotiateOffer = (id, body) => http.post(`/api/offers/${id}/negotiate`, body);
+
+/** POST /api/offers/:id/negotiate/respond — supplier accepts, rejects, or counters a negotiation. */
+export const respondNegotiation = (id, body) => http.post(`/api/offers/${id}/negotiate/respond`, body);
 
 /** POST /api/offers/:id/withdraw — withdraw my offer (supplier only). */
 export const withdrawOffer = (id) => http.post(`/api/offers/${id}/withdraw`, {});
@@ -146,7 +169,7 @@ export const markNotificationRead = (id) => http.post(`/api/notifications/${id}/
 
 /** GET /api/reservations/mine — reservations I'm party to (?status). */
 export const getMyReservations = (status) =>
-  http.get(`/api/reservations/mine${json({ status })}`);
+  http.get(`/api/reservations/mine${json({ status })}`, { cache: 'no-store' });
 
 /** POST /api/reservations/:id/cancel — cancel an active deal reservation. */
 export const cancelReservation = (id) => http.post(`/api/reservations/${id}/cancel`, {});

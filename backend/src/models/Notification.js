@@ -2,6 +2,10 @@ const mongoose = require('mongoose');
 
 const TYPES = [
   'offer_submitted',
+  'offer_negotiated',
+  'offer_countered',
+  'offer_counter_accepted',
+  'offer_counter_rejected',
   'offer_accepted',
   'offer_rejected',
   'offer_withdrawn',

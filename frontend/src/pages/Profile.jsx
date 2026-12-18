@@ -7,16 +7,53 @@
  */
 
 import { Link } from 'react-router-dom';
-import { Building2, MapPin, Phone, Mail, BadgeCheck, Clock3, ArrowRight } from 'lucide-react';
+import { useState } from 'react';
+import { MapPin, Phone, Mail, BadgeCheck, Clock3, ArrowRight, Edit2, Check, X, ExternalLink } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApiRequest } from '../hooks/useApiRequest';
 import { getMyParts, getMyRequests } from '../services/catalogApi';
+import { submitAddress } from '../services/authApi';
 import Alert from '../components/ui/Alert.jsx';
 
 export default function Profile() {
-  const { user, logout } = useAuth();
+  const { user, logout, updateUser } = useAuth();
+  const [editingAddress, setEditingAddress] = useState(false);
+  const [addressForm, setAddressForm] = useState({
+    unit_number: user?.unit_number || '',
+    address: user?.address || '',
+    locality: user?.locality || '',
+    area: user?.area || '',
+    city: user?.city || '',
+    district: user?.district || '',
+    state: user?.state || '',
+    pincode: user?.pincode || '',
+    country: user?.country || 'India',
+    maps_url: user?.maps_url || '',
+  });
   const parts = useApiRequest(getMyParts);
   const reqs = useApiRequest(getMyRequests);
+
+  const saveAddress = async () => {
+    try {
+      const savedUser = await submitAddress({
+        orgName: user?.org_name,
+        city: addressForm.city,
+        area: addressForm.area,
+        address: addressForm.address,
+        unitNumber: addressForm.unit_number,
+        locality: addressForm.locality,
+        district: addressForm.district,
+        state: addressForm.state,
+        pincode: addressForm.pincode,
+        country: addressForm.country,
+        mapsUrl: addressForm.maps_url,
+      });
+      if (savedUser && savedUser.user) updateUser(savedUser.user);
+      setEditingAddress(false);
+    } catch (err) {
+      alert('Failed to save address. Try again.');
+    }
+  };
 
   const category = {
     factory: 'Factory / Manufacturing Unit',
@@ -60,12 +97,37 @@ export default function Profile() {
               label="Verification"
               value={user?.role === 'admin' ? 'Administrator' : 'Administrator review'}
             />
-          </div>
 
-          <Alert kind="info">
-            Profile editing, and the buyer/supplier capability toggles, land with the
-            auth/org backend phase.
-          </Alert>
+            <div className="address-section mt-4">
+              <div className="section-head">
+                <h4>Address</h4>
+                {editingAddress ? (
+                  <>
+                    <button className="btn small ghost" onClick={() => setEditingAddress(false)}>
+                      <X size={16} /> Cancel
+                    </button>
+                    <button className="btn small" onClick={saveAddress}>
+                      <Check size={16} /> Save
+                    </button>
+                  </>
+                ) : (
+                  <button className="btn small ghost" onClick={() => setEditingAddress(true)}>
+                    <Edit2 size={16} /> Edit
+                  </button>
+                )}
+              </div>
+              {editingAddress ? (
+                <AddressEditForm form={addressForm} onChange={setAddressForm} />
+              ) : (
+                <AddressViewBlock addr={user} />
+              )}
+            </div>
+
+            <Alert kind="info">
+              Profile editing, and the buyer/supplier capability toggles, land with the
+              auth/org backend phase.
+            </Alert>
+          </div>
         </div>
 
         <div>
@@ -126,6 +188,67 @@ function SpecRow({ icon: Icon, label, value }) {
         {label}
       </span>
       <span className="spec-value">{value}</span>
+    </div>
+  );
+}
+
+function AddressViewBlock({ addr }) {
+  const addressParts = [
+    addr?.unit_number,
+    addr?.address,
+    addr?.locality || addr?.area,
+    addr?.city,
+    addr?.district,
+    addr?.state,
+    addr?.pincode,
+    addr?.country,
+  ].filter(Boolean);
+
+  return (
+    <div className="address-card">
+      <div className="address-card-label">
+        <MapPin size={14} />
+        <span>Shop / Factory address</span>
+      </div>
+      <p className="address-card-value">
+        {addressParts.length > 0 ? addressParts.join(', ') : 'Not set'}
+      </p>
+      {addr?.maps_url && (
+        <a className="address-maps-link" href={addr.maps_url} target="_blank" rel="noopener noreferrer">
+          View on Maps
+          <ExternalLink size={13} />
+        </a>
+      )}
+    </div>
+  );
+}
+
+const ADDRESS_FIELDS = [
+  { name: 'unit_number', label: 'Unit / Building number' },
+  { name: 'address', label: 'Street address' },
+  { name: 'locality', label: 'Area / Locality' },
+  { name: 'area', label: 'Area / Neighborhood (legacy)' },
+  { name: 'city', label: 'City' },
+  { name: 'district', label: 'District' },
+  { name: 'state', label: 'State' },
+  { name: 'pincode', label: 'Pincode' },
+  { name: 'country', label: 'Country' },
+  { name: 'maps_url', label: 'Maps URL' },
+];
+
+function AddressEditForm({ form, onChange }) {
+  return (
+    <div className="address-form">
+      {ADDRESS_FIELDS.map(({ name, label }) => (
+        <div key={name}>
+          <label className="form-label">{label}</label>
+          <input
+            className="form-input"
+            value={form[name] || ''}
+            onChange={(e) => onChange({ ...form, [name]: e.target.value })}
+          />
+        </div>
+      ))}
     </div>
   );
 }

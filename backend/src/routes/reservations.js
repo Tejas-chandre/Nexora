@@ -2,11 +2,17 @@ const express = require('express');
 const Reservation = require('../models/Reservation');
 const Request = require('../models/Request');
 const Part = require('../models/Part');
+const Offer = require('../models/Offer');
 const User = require('../models/User');
 const { requireUser } = require('./auth');
 const { notify } = require('../services/notify');
+const { freshnessOf } = require('../utils');
 
 const router = express.Router();
+router.use((req, res, next) => {
+  res.set('Cache-Control', 'private, no-store');
+  next();
+});
 
 function publicUser(u) {
   if (!u) return null;
@@ -14,14 +20,25 @@ function publicUser(u) {
   return { id: p.id || String(p._id), phone: p.phone, org_name: p.org_name, org_type: p.org_type, city: p.city, area: p.area };
 }
 
+function publicUserFull(u) {
+  if (!u) return null;
+  const p = u.toJSON ? u.toJSON() : u;
+  return {
+    ...publicUser(p),
+    contact_name: p.contact_name,
+    contact_phone: p.contact_phone,
+    address: p.address,
+  };
+}
+
 function withParties(r) {
   const p = r.toJSON ? r.toJSON() : r;
-  return p;
+  return { ...p, id: p.id || String(p._id) };
 }
 
 async function loadParties(reservations) {
   const ids = [
-    ...new Set(reservations.flatMap((r) => [r.buyer_org_id, r.supplier_org_id, r.holder_org_id]).filter(Boolean).map(String)),
+    ...new Set(reservations.flatMap((r) => [r.buyer_org_id, r.supplier_org_id]).filter(Boolean).map(String)),
   ];
   if (!ids.length) return {};
   const docs = await User.find({ _id: { $in: ids } }).lean();
@@ -31,32 +48,144 @@ async function loadParties(reservations) {
 async function loadPartNames(reservations) {
   const ids = [...new Set(reservations.map((r) => String(r.part_id)).filter(Boolean))];
   if (!ids.length) return {};
-  const docs = await Part.find({ _id: { $in: ids } }).select('name part_no').lean();
-  return Object.fromEntries(docs.map((p) => [String(p._id), p]));
+  const docs = await Part.find({ _id: { $in: ids } })
+    .select('name part_no brand condition photo qty qty_unknown status last_verified_at owner_id')
+    .lean();
+  const users = await loadPartOwners(docs);
+  return Object.fromEntries(
+    docs.map((p) => {
+      const ownerDoc = users[String(p.owner_id)];
+      const owner = ownerDoc ? publicUserFull(ownerDoc) : null;
+      const location = owner ? [owner.city, owner.area].filter(Boolean).join(', ') || null : null;
+      return [
+        String(p._id),
+        {
+          ...p,
+          id: String(p._id),
+          freshness: freshnessOf(p).label,
+          location,
+          owner,
+        },
+      ];
+    })
+  );
 }
 
-// GET /api/reservations/mine — reservations this org is party to (as buyer, supplier, or legacy holder).
+async function loadPartOwners(parts) {
+  const ids = [...new Set(parts.map((p) => String(p.owner_id)).filter(Boolean))];
+  if (!ids.length) return {};
+  const docs = await User.find({ _id: { $in: ids } }).lean();
+  return Object.fromEntries(docs.map((u) => [String(u._id), u]));
+}
+
+async function loadRequests(reservations) {
+  const ids = [...new Set(reservations.map((r) => String(r.request_id)).filter(Boolean))];
+  if (!ids.length) return {};
+  const docs = await Request.find({ _id: { $in: ids } })
+    .select('org_id name part_no brand quantity urgency specifications condition_preference description photo city area deadline_hours status created_at')
+    .lean();
+  return Object.fromEntries(docs.map((d) => [String(d._id), d]));
+}
+
+async function loadOffers(reservations) {
+  const ids = [...new Set(reservations.map((r) => r.offer_id && String(r.offer_id)).filter(Boolean))];
+  if (!ids.length) return {};
+  const docs = await Offer.find({ _id: { $in: ids } }).lean();
+  return Object.fromEntries(docs.map((o) => [String(o._id), { ...o, id: String(o._id) }]));
+}
+
+// GET /api/reservations/mine — reservations where this org is the buyer or supplier.
 router.get('/mine', requireUser, async (req, res) => {
   try {
     const user = req.user._id;
     const statusFilter = req.query.status;
-    const filter = { $or: [{ buyer_org_id: user }, { supplier_org_id: user }, { holder_org_id: user }] };
+    const filter = { $or: [{ buyer_org_id: user }, { supplier_org_id: user }] };
     if (statusFilter) filter.status = statusFilter;
     const limit = Math.min(parseInt(req.query.limit, 10) || 100, 500);
     const skip = Math.max(parseInt(req.query.skip, 10) || 0, 0);
     const reservations = await Reservation.find(filter).sort({ created_at: -1 }).skip(skip).limit(limit);
-    const users = await loadParties(reservations);
-    const partNames = await loadPartNames(reservations);
+    const [users, partNames, requests, offers] = await Promise.all([
+      loadParties(reservations),
+      loadPartNames(reservations),
+      loadRequests(reservations),
+      loadOffers(reservations),
+    ]);
     const items = reservations.map((r) => {
       const part = partNames[String(r.part_id)];
+      const request = requests[String(r.request_id)];
+      const offer = r.offer_id ? offers[String(r.offer_id)] : null;
+      const buyerId = r.buyer_org_id;
+      const supplierId = r.supplier_org_id;
+      const partPhoto = (part && part.photo) || (offer && offer.photo) || '';
       return {
         ...withParties(r),
-        role: String(r.buyer_org_id) === String(user) ? 'buyer' : 'supplier',
-        part_name: part ? part.name : '',
-        part_no: part ? part.part_no || '' : '',
-        buyer: r.buyer_org_id ? publicUser(users[String(r.buyer_org_id)]) : null,
-        supplier: r.supplier_org_id ? publicUser(users[String(r.supplier_org_id)]) : null,
-        holder: r.holder_org_id ? publicUser(users[String(r.holder_org_id)]) : null,
+        role: String(buyerId) === String(user) ? 'buyer' : 'supplier',
+        part_name: (part && part.name) || (offer && offer.part_name) || '',
+        part_no: (part && part.part_no) || (offer && offer.part_no) || '',
+        part_brand: (part && part.brand) || (offer && offer.brand) || '',
+        part_condition: (offer && offer.condition) || (part && part.condition) || '',
+        part_photo: partPhoto,
+        part_location: part ? part.location || null : null,
+        part_owner: part ? part.owner || null : null,
+        part: part
+          ? {
+              id: part.id,
+              name: part.name,
+              part_no: part.part_no || '',
+              brand: part.brand || '',
+              condition: part.condition || '',
+              photo: part.photo || undefined,
+              qty: part.qty,
+              qty_unknown: !!part.qty_unknown,
+              status: part.status,
+              freshness: part.freshness,
+              location: part.location || null,
+            }
+          : null,
+        offer: offer
+          ? {
+              id: offer.id,
+              part_name: offer.part_name || '',
+              part_no: offer.part_no || '',
+              oem_no: offer.oem_no || '',
+              brand: offer.brand || '',
+              quantity: offer.quantity,
+              unit_price: offer.unit_price,
+              condition: offer.condition || '',
+              specifications: offer.specifications || '',
+              warranty: offer.warranty || '',
+              delivery_mode: offer.delivery_mode || 'pickup',
+              est_delivery_days: offer.est_delivery_days,
+              availability: offer.availability || '',
+              description: offer.description || '',
+              photo: offer.photo || undefined,
+              status: offer.status,
+              created_at: offer.created_at,
+            }
+          : null,
+        total_price: r.reserved_qty != null && r.agreed_price != null ? r.reserved_qty * r.agreed_price : r.agreed_price != null ? r.agreed_price : null,
+        request: request
+          ? {
+              id: String(request._id),
+              name: request.name,
+              part_no: request.part_no || '',
+              brand: request.brand || '',
+              quantity: request.quantity,
+              urgency: request.urgency || 'normal',
+              specifications: request.specifications || '',
+              condition_preference: request.condition_preference || 'any',
+              description: request.description || '',
+              photo: request.photo || '',
+              city: request.city || '',
+              area: request.area || '',
+              deadline_hours: request.deadline_hours,
+              status: request.status,
+              created_at: request.created_at,
+            }
+          : null,
+        buyer: buyerId ? publicUserFull(users[String(buyerId)]) : null,
+        supplier: supplierId ? publicUserFull(users[String(supplierId)]) : null,
+        holder: supplierId ? publicUserFull(users[String(supplierId)]) : null,
       };
     });
     res.json({ reservations: items });
@@ -66,54 +195,76 @@ router.get('/mine', requireUser, async (req, res) => {
   }
 });
 
-// POST /api/reservations/:id/cancel — buyer cancels an active deal reservation; stock is restored.
+// POST /api/reservations/:id/cancel — buyer or supplier cancels an active reservation; stock is restored safely.
 router.post('/:id/cancel', requireUser, async (req, res) => {
   try {
     const user = req.user._id;
     const r = await Reservation.findById(req.params.id);
     if (!r) return res.status(404).json({ error: 'Reservation not found' });
-    if (String(r.buyer_org_id) !== String(user) && String(r.supplier_org_id) !== String(user)) {
+    const isParty =
+      String(r.buyer_org_id) === String(user) ||
+      String(r.supplier_org_id) === String(user);
+    if (!isParty) {
       return res.status(403).json({ error: 'Only the parties to this reservation can cancel it' });
     }
     if (r.status !== 'active') return res.status(409).json({ error: `Reservation is already ${r.status}` });
 
     const now = new Date();
-    const request = await Request.findById(r.request_id);
+    // Atomically transition active -> cancelled so concurrent cancels cannot double-restore stock.
+    const cancelled = await Reservation.findOneAndUpdate(
+      {
+        _id: r._id,
+        status: 'active',
+        $or: [{ buyer_org_id: user }, { supplier_org_id: user }],
+      },
+      { $set: { status: 'cancelled', updated_at: now } },
+      { new: true }
+    );
+    if (!cancelled) return res.status(409).json({ error: 'Reservation was already updated' });
+
+    const request = r.request_id ? await Request.findById(r.request_id) : null;
     const part = await Part.findById(r.part_id);
 
-    // Restore stock atomically. Only revert if the part is still reserved (a later state may have completed it).
-    if (part && part.status === 'reserved') {
-      const restored = await Part.findOneAndUpdate(
-        { _id: part._id, status: 'reserved' },
-        part.qty_unknown ? { $set: { status: 'available' } } : { $set: { status: 'available' }, $inc: { qty: r.reserved_qty || 0 } },
-        { new: true }
-      );
-      if (restored) part.status = 'available';
+    if (part) {
+      // Deal reservations (offer_id) and direct bookings both decremented part.qty when reserved.
+      if (r.reserved_qty != null && r.reserved_qty > 0 && !part.qty_unknown && part.qty != null &&
+        (r.offer_id || !request)) {
+        await Part.updateOne({ _id: part._id }, { $inc: { qty: r.reserved_qty } });
+        await Part.updateOne({ _id: part._id, status: 'reserved' }, { $set: { status: 'available' } });
+      } else if (part.status === 'reserved') {
+        await Part.updateOne({ _id: part._id, status: 'reserved' }, { $set: { status: 'available' } });
+      }
     }
 
-    r.status = 'cancelled';
-    r.updated_at = now;
-    await r.save();
-
     if (request && request.status === 'reserved') {
-      request.status = 'pending';
-      request.reserved_at = null;
-      await request.save();
+      await Request.updateOne(
+        { _id: request._id, status: 'reserved' },
+        { $set: { status: 'pending', reserved_part_id: null, reserved_at: null } }
+      );
+    }
+
+    if (r.offer_id) {
+      await Offer.updateOne(
+        { _id: r.offer_id, status: 'reserved' },
+        { $set: { status: 'expired', updated_at: now } }
+      );
     }
 
     const otherParty = String(r.buyer_org_id) === String(user) ? r.supplier_org_id : r.buyer_org_id;
     const requestName = request ? request.name : 'a request';
-    await notify(otherParty, 'reservation_cancelled', {
-      actorOrgId: user,
-      title: `Reservation for "${requestName}" was cancelled`,
-      message: part ? `${part.name} stock was released back to inventory.` : 'The hold was released.',
-      requestId: r.request_id,
-      offerId: r.offer_id,
-      reservationId: r._id,
-      dedupeKey: `reservation-cancelled:${r._id}`,
-    });
+    if (otherParty) {
+      await notify(otherParty, 'reservation_cancelled', {
+        actorOrgId: user,
+        title: `Reservation for "${requestName}" was cancelled`,
+        message: part ? `${part.name} stock was released back to inventory.` : 'The hold was released.',
+        requestId: r.request_id,
+        offerId: r.offer_id,
+        reservationId: r._id,
+        dedupeKey: `reservation-cancelled:${r._id}`,
+      });
+    }
 
-    res.json({ ok: true, reservation: withParties(r) });
+    res.json({ ok: true, reservation: withParties(cancelled) });
   } catch (err) {
     console.error('[reservations/cancel]', err);
     res.status(500).json({ error: 'Could not cancel the reservation.' });

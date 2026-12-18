@@ -3,29 +3,36 @@ const multer = require('multer');
 const crypto = require('crypto');
 const path = require('path');
 const Request = require('../models/Request');
+const Offer = require('../models/Offer');
 const Reservation = require('../models/Reservation');
 const Rating = require('../models/Rating');
 const Part = require('../models/Part');
 const User = require('../models/User');
 const { requireUser } = require('./auth');
-const { norm, haversineKm } = require('../utils');
+const { norm } = require('../utils');
 const { finalizeReservation } = require('../services/transaction');
 const { notify } = require('../services/notify');
+const {
+  isRequestOpen,
+  requestDistanceKm,
+  isRequestVisibleToOrg,
+} = require('../services/requestVisibility');
 
 // Event A — fan a new request out to every eligible org except the creator.
 async function broadcastNewRequest(r) {
-  const [creator, eligible] = await Promise.all([
-    User.findById(r.org_id).select('org_name').lean(),
+  const [creator, candidates] = await Promise.all([
+    User.findById(r.org_id).select('org_name lat lng').lean(),
     User.find({
+      _id: { $ne: r.org_id },
       role: 'user',
       suspended: false,
       onboarded: true,
       email_verified: true,
     })
-      .select('_id')
-      .where({ _id: { $ne: r.org_id } })
+      .select('_id lat lng')
       .lean(),
   ]);
+  const eligible = candidates.filter((org) => isRequestVisibleToOrg(r, org, creator, 20));
   const label = [r.name, r.part_no].filter(Boolean).join(' · ');
   const from = creator && creator.org_name ? `${creator.org_name} is looking for` : 'An organisation is looking for';
   await Promise.all(
@@ -51,10 +58,30 @@ const upload = multer({
   }),
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
   fileFilter: (req, file, cb) => {
-    if (!IMAGE_TYPES.includes(file.mimetype)) return cb(new Error('Only image files allowed'));
+    if (!IMAGE_TYPES.includes(file.mimetype)) {
+      const e = new Error('Photo must be a JPG, PNG, WEBP or GIF image.');
+      e.status = 400;
+      return cb(e);
+    }
     cb(null, true);
   },
 });
+
+// Run the single-file multer upload and surface validation/size problems as
+// client (4xx) errors instead of an opaque 500. Multer throws in this
+// middleware, before the route's try/catch, so tag the error status here.
+function photoUpload(req, res, next) {
+  upload.single('photo')(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      const e = new Error('Photo is too large. Maximum size is 5MB.');
+      e.status = 400;
+      return next(e);
+    }
+    if (!err.status) err.status = 400;
+    next(err);
+  });
+}
 
 const RESERVE_LOCK_MS = 2 * 60 * 60 * 1000;
 
@@ -73,6 +100,7 @@ function publicReq(r) {
   const plain = r.toJSON ? r.toJSON() : r;
   return {
     ...plain,
+    id: plain.id || String(plain._id),
     photo: plain.photo || undefined,
     mine: false,
   };
@@ -99,14 +127,67 @@ router.get('/mine', requireUser, async (req, res) => {
     const list = await Request.find({ org_id: req.user._id }).sort({ created_at: -1 }).lean();
     const orgIds = [...new Set(list.map((r) => String(r.org_id)))];
     const users = await usersByIds(orgIds);
-    res.json({ requests: list.map((r) => ({ ...publicReq(r), mine: true, org: publicUser(users[String(r.org_id)]) })) });
+
+    const reqIds = list.map((r) => r._id);
+    const allOffers = reqIds.length
+      ? await Offer.find({
+          request_id: { $in: reqIds },
+          supplier_org_id: { $ne: req.user._id },
+          status: { $ne: 'withdrawn' },
+        }).lean()
+      : [];
+    const offersByReq = {};
+    for (const o of allOffers) {
+      (offersByReq[String(o.request_id)] = offersByReq[String(o.request_id)] || []).push(o);
+    }
+    const supplierIds = [...new Set(allOffers.map((o) => String(o.supplier_org_id)))];
+    const supplierUsers = await usersByIds(supplierIds);
+
+    // Related active/reserved reservation per request, for the history view.
+    const resvs = reqIds.length
+      ? await Reservation.find({ request_id: { $in: reqIds } }).lean()
+      : [];
+    const resvByReq = {};
+    for (const rv of resvs) {
+      resvByReq[String(rv.request_id)] = rv; // latest insert order (requests sorted created desc, resvs in insertion order)
+    }
+    const holderIds = [...new Set(resvs.map((rv) => String(rv.holder_org_id)))];
+    const holderUsers = await usersByIds(holderIds);
+
+    res.json({
+      requests: list.map((r) => {
+        const offers = (offersByReq[String(r._id)] || [])
+          .map((o) => ({
+            ...o,
+            id: o.id || String(o._id),
+            supplier: publicUserFull(supplierUsers[String(o.supplier_org_id)]),
+          }))
+          .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+        const rv = resvByReq[String(r._id)] || null;
+        return {
+          ...publicReq(r),
+          mine: true,
+          org: publicUser(users[String(r.org_id)]),
+          offers,
+          offers_count: offers.length,
+          reservation: rv
+            ? {
+                ...rv,
+                id: rv.id || String(rv._id),
+                holder: publicUserFull(holderUsers[String(rv.holder_org_id)]),
+                seeker: publicUserFull(users[String(r.org_id)]),
+              }
+            : null,
+        };
+      }),
+    });
   } catch (err) {
     console.error('[requests/mine]', err);
     res.status(500).json({ error: 'Could not load your requests.' });
   }
 });
 
-router.post('/', requireUser, upload.single('photo'), async (req, res) => {
+router.post('/', requireUser, photoUpload, async (req, res) => {
   try {
     const b = req.body || {};
     if (!String(b.name || '').trim()) return res.status(400).json({ error: 'name required' });
@@ -164,14 +245,8 @@ router.get('/broadcasts', requireUser, async (req, res) => {
     const user = req.user;
     const now = new Date();
     const radiusKm = Math.min(50, Number(req.query.radius_km) || 20);
-    // Active pending requests from other orgs; unexpired check done in JS (deadline = created_at + deadline_hours).
     const open = await Request.find({ status: 'pending', org_id: { $ne: user._id } }).lean();
-    const filtered = open.filter((r) => {
-      const hours = r.deadline_hours || 0;
-      if (!hours) return true;
-      const expires = new Date(new Date(r.created_at || now).getTime() + hours * 60 * 60 * 1000);
-      return expires.getTime() > now.getTime();
-    });
+    const liveRequests = open.filter((r) => isRequestOpen(r, now));
 
     // Search + filter params: q (name/part_no/brand free text), part_no, brand, urgency, city.
     const q = norm(String(req.query.q || '').trim());
@@ -180,20 +255,40 @@ router.get('/broadcasts', requireUser, async (req, res) => {
     const urgency = String(req.query.urgency || '').trim();
     const city = norm(String(req.query.city || req.query.location || '').trim());
 
+    const orgIds = [...new Set(liveRequests.map((r) => String(r.org_id)))];
+    const users = await usersByIds(orgIds);
+    const filtered = liveRequests.filter((r) =>
+      isRequestVisibleToOrg(r, user, users[String(r.org_id)], radiusKm, now)
+    );
     const myParts = await Part.find({ owner_id: user._id, status: 'available' }).lean();
     const myNorm = myParts.map((p) => ({ pno: norm(p.part_no), pnm: norm(p.name) }));
-    const orgIds = [...new Set(filtered.map((r) => String(r.org_id)))];
-    const users = await usersByIds(orgIds);
+    const [offerCounts, myPendingOffers] = filtered.length
+      ? await Promise.all([
+          Offer.aggregate([
+            { $match: { request_id: { $in: filtered.map((r) => r._id) }, status: { $ne: 'withdrawn' } } },
+            { $group: { _id: '$request_id', count: { $sum: 1 } } },
+          ]),
+          Offer.find({
+            request_id: { $in: filtered.map((r) => r._id) },
+            supplier_org_id: user._id,
+            status: 'pending',
+          })
+            .select('request_id part_id')
+            .lean(),
+        ])
+      : [[], []];
+    const offerCountByReq = Object.fromEntries(offerCounts.map((c) => [String(c._id), c.count]));
+    const myPendingByReq = {};
+    for (const mo of myPendingOffers) {
+      const k = String(mo.request_id);
+      (myPendingByReq[k] = myPendingByReq[k] || []).push(String(mo.part_id));
+    }
 
     const feeds = filtered
       .map((r) => {
         const owner = users[String(r.org_id)];
-        const rLat = r.lat != null ? r.lat : owner && owner.lat != null ? owner.lat : null;
-        const rLng = r.lng != null ? r.lng : owner && owner.lng != null ? owner.lng : null;
-        let distanceKm = null;
-        if (user.lat != null && rLat != null) {
-          distanceKm = Math.round(haversineKm(user.lat, user.lng, rLat, rLng) * 10) / 10;
-        }
+        const distance = requestDistanceKm(r, user, owner);
+        const distanceKm = distance == null ? null : Math.round(distance * 10) / 10;
         // Per-part match quality so the UI can flag "possible match — verification required".
         let matchCount = 0;
         let exactMatch = false;
@@ -214,8 +309,17 @@ router.get('/broadcasts', requireUser, async (req, res) => {
           }
         }
         const conditionOk = !r.condition_preference || r.condition_preference === 'any' || myParts.some((p) => p.condition === r.condition_preference);
-        const inRadius = distanceKm == null || distanceKm <= radiusKm;
-        return { ...publicReq(r), org: publicUser(owner), distance_km: distanceKm, in_radius: inRadius, matching_parts: matchCount, exact_match: exactMatch, condition_ok: conditionOk };
+        return {
+          ...publicReq(r),
+          org: publicUser(owner),
+          distance_km: distanceKm,
+          in_radius: true,
+          matching_parts: matchCount,
+          exact_match: exactMatch,
+          condition_ok: conditionOk,
+          offers_count: offerCountByReq[String(r._id)] || 0,
+          my_pending_part_ids: myPendingByReq[String(r._id)] || [],
+        };
       })
       .filter((f) => f.in_radius)
       .filter((f) => {
@@ -266,12 +370,25 @@ router.get('/:id', requireUser, async (req, res) => {
     const r = await Request.findById(req.params.id).lean();
     if (!r) return res.status(404).json({ error: 'Request not found' });
     const active = await activeReservationForPart(r.reserved_part_id);
-    const isHolder = active && String(active.holder_org_id) === String(req.user._id);
+    const isHolder =
+      active &&
+      String(active.request_id) === String(r._id) &&
+      String(active.holder_org_id) === String(req.user._id);
     const party = req.user.role === 'admin' || String(r.org_id) === String(req.user._id) || isHolder;
     const users = await usersByIds([String(r.org_id), active ? String(active.holder_org_id) : null]);
+    if (!party && !isRequestVisibleToOrg(r, req.user, users[String(r.org_id)], 50)) {
+      return res.status(404).json({ error: 'Request not found' });
+    }
+    const openOffers = await Offer.find({
+      request_id: r._id,
+      supplier_org_id: { $ne: r.org_id },
+      status: { $ne: 'withdrawn' },
+    }).lean();
+    const offersCount = openOffers.length;
     let out = {
       ...publicReq(r),
       org: publicUser(users[String(r.org_id)]),
+      offers_count: offersCount,
       reservation:
         party && active
           ? { ...active, holder: publicUserFull(users[String(active.holder_org_id)]), seeker: publicUserFull(users[String(r.org_id)]) }
@@ -280,6 +397,11 @@ router.get('/:id', requireUser, async (req, res) => {
     if (party) {
       out.full_org = publicUserFull(users[String(r.org_id)]);
       out.holder = active ? publicUserFull(users[String(active.holder_org_id)]) : null;
+      const supplierIds = [...new Set(openOffers.map((o) => String(o.supplier_org_id)))];
+      const supplierUsers = await usersByIds(supplierIds);
+      out.offers = openOffers
+        .map((o) => ({ ...o, id: o.id || String(o._id), supplier: publicUserFull(supplierUsers[String(o.supplier_org_id)]) }))
+        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     }
     res.json({ request: out });
   } catch (err) {
@@ -303,6 +425,10 @@ router.post('/:id/reserve', requireUser, async (req, res) => {
     if (request.status !== 'pending') return res.status(409).json({ error: `Request is already ${request.status}` });
     if (String(request.org_id) === String(user._id)) {
       return res.status(400).json({ error: 'You cannot reserve for your own request' });
+    }
+    const requester = await User.findById(request.org_id).select('lat lng').lean();
+    if (!isRequestVisibleToOrg(request, user, requester, 50)) {
+      return res.status(404).json({ error: 'Request not found' });
     }
 
     // Quantity check — no overselling. If stock is unknown, allow it but flag the match for verification.
@@ -415,14 +541,19 @@ router.post('/:id/pickup', requireUser, async (req, res) => {
     const request = await Request.findById(req.params.id);
     if (!request) return res.status(404).json({ error: 'Request not found' });
     if (request.status !== 'reserved') return res.status(409).json({ error: 'Only reserved requests can be picked up' });
-    const reservation = await Reservation.findOne({ request_id: request._id, status: 'active' });
-    if (req.user.role !== 'admin' && (!reservation || String(reservation.holder_org_id) !== String(req.user._id))) {
+    const existingRes = await Reservation.findOne({ request_id: request._id, status: 'active' });
+    if (req.user.role !== 'admin' && (!existingRes || String(existingRes.holder_org_id) !== String(req.user._id))) {
       return res.status(403).json({ error: 'Only the holding org or admin can mark pickup' });
     }
     let deal = null;
-    if (reservation) {
-      reservation.status = 'picked_up';
-      await reservation.save();
+    let reservation = null;
+    if (existingRes) {
+      reservation = await Reservation.findOneAndUpdate(
+        { _id: existingRes._id, status: 'active' },
+        { $set: { status: 'picked_up', updated_at: new Date() } },
+        { new: true }
+      );
+      if (!reservation) return res.status(409).json({ error: 'Reservation was already picked up or updated' });
       // A deal reservation (from an accepted offer) genuinely completes at pickup.
       if (reservation.offer_id && reservation.buyer_org_id && reservation.supplier_org_id) {
         deal = await finalizeReservation(reservation);
@@ -432,7 +563,14 @@ router.post('/:id/pickup', requireUser, async (req, res) => {
     request.picked_up_at = new Date();
     await request.save();
     if (request.reserved_part_id) {
-      await Part.updateOne({ _id: request.reserved_part_id }, { status: 'unavailable' });
+      if (reservation && reservation.offer_id) {
+        const partDoc = await Part.findById(request.reserved_part_id).lean();
+        if (partDoc && (partDoc.qty_unknown || partDoc.qty == null || partDoc.qty <= 0)) {
+          await Part.updateOne({ _id: request.reserved_part_id }, { status: 'unavailable' });
+        }
+      } else {
+        await Part.updateOne({ _id: request.reserved_part_id }, { status: 'unavailable' });
+      }
     }
     const fresh = await Request.findById(request._id).lean();
     const org = await User.findById(fresh.org_id).lean();

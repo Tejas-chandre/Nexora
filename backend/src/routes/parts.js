@@ -5,9 +5,14 @@ const path = require('path');
 const fs = require('fs');
 const Part = require('../models/Part');
 const User = require('../models/User');
+const Reservation = require('../models/Reservation');
 const SearchLog = require('../models/SearchLog');
 const { requireUser } = require('./auth');
 const { haversineKm, scorePart, freshnessOf } = require('../utils');
+const { notify } = require('../services/notify');
+
+// Matches RESERVE_LOCK_MS in offers.js / requests.js: a direct booking holds the part for 2 hours.
+const RESERVE_LOCK_MS = 2 * 60 * 60 * 1000;
 
 const UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -23,10 +28,27 @@ const upload = multer({
   }),
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
   fileFilter: (req, file, cb) => {
-    if (!IMAGE_TYPES.includes(file.mimetype)) return cb(new Error('Only image files allowed'));
+    if (!IMAGE_TYPES.includes(file.mimetype)) {
+      const e = new Error('Photo must be a JPG, PNG, WEBP or GIF image.');
+      e.status = 400;
+      return cb(e);
+    }
     cb(null, true);
   },
 });
+
+function photoUpload(req, res, next) {
+  upload.single('photo')(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      const e = new Error('Photo is too large. Maximum size is 5MB.');
+      e.status = 400;
+      return next(e);
+    }
+    if (!err.status) err.status = 400;
+    next(err);
+  });
+}
 
 function safePhoto(req) {
   const p = req.body.photo;
@@ -50,7 +72,7 @@ function publicPart(part, ownerName) {
 
 const router = express.Router();
 
-router.post('/', requireUser, upload.single('photo'), async (req, res) => {
+router.post('/', requireUser, photoUpload, async (req, res) => {
   const user = req.user;
   try {
     const b = req.body || {};
@@ -108,7 +130,13 @@ router.get('/nearby', requireUser, async (req, res) => {
     await SearchLog.create({ q: query, brand: qBrand, at: new Date() });
 
     const candidates = await Part.find({ status: { $ne: 'unavailable' } }).lean();
+    // Discover must only surface inventory owned by real, valid accounts:
+    // drop orphaned parts (owner deleted) and parts of suspended accounts.
+    const candOwnerIds = [...new Set(candidates.map((p) => String(p.owner_id)))];
+    const validOwners = await User.find({ _id: { $in: candOwnerIds }, suspended: { $ne: true } }).lean();
+    const validOwnerIds = new Set(validOwners.map((u) => String(u._id)));
     const results = candidates
+      .filter((p) => validOwnerIds.has(String(p.owner_id)))
       .map((p) => {
         let distanceKm = null;
         if (user.lat != null && p.lat != null) {
@@ -146,10 +174,153 @@ router.get('/:id', requireUser, async (req, res) => {
     const part = await Part.findById(req.params.id).lean();
     if (!part) return res.status(404).json({ error: 'Part not found' });
     const owner = await User.findById(part.owner_id).lean();
-    res.json({ part: publicPart(part, owner ? owner.org_name : 'Unknown') });
+    res.json({
+      part: {
+        ...publicPart(part, owner ? owner.org_name : 'Unknown'),
+        owner_location: owner ? [owner.city, owner.area].filter(Boolean).join(', ') || null : null,
+      },
+    });
   } catch (err) {
     console.error('[parts/get]', err);
     res.status(500).json({ error: 'Could not load the part.' });
+  }
+});
+
+// POST /api/parts/:id/book — direct reservation of a listed part (no request needed).
+// Mirrors the atomic claim/rollback pattern of offers.js POST /:id/reserve.
+router.post('/:id/book', requireUser, async (req, res) => {
+  try {
+    const user = req.user;
+    const part = await Part.findById(req.params.id);
+    if (!part) return res.status(404).json({ error: 'Part not found' });
+    if (String(part.owner_id) === String(user._id)) {
+      return res.status(403).json({ error: 'You cannot book your own inventory' });
+    }
+    if (part.status !== 'available') return res.status(409).json({ error: 'Part is not available for booking' });
+
+    const n = Math.trunc(Number(req.body.qty));
+    if (!Number.isFinite(n) || n < 1) return res.status(400).json({ error: 'Quantity must be a whole number greater than 0' });
+    const trackedQty = !part.qty_unknown && part.qty != null;
+    if (trackedQty && part.qty < n) {
+      return res.status(409).json({ error: 'Not enough available stock', requested_qty: n, available_qty: part.qty });
+    }
+
+    const rawPrice = req.body.agreed_price;
+    let agreedPrice = null;
+    if (rawPrice !== '' && rawPrice != null) {
+      agreedPrice = Number(rawPrice);
+      if (!Number.isFinite(agreedPrice) || agreedPrice < 0) {
+        return res.status(400).json({ error: 'Price must be a non-negative number' });
+      }
+    }
+    const deliveryMode = req.body.delivery_mode === 'delivery' ? 'delivery' : 'pickup';
+    const deliveryLocation = String(req.body.delivery_location || '').trim().slice(0, 300);
+    if (deliveryMode === 'delivery' && !deliveryLocation) {
+      return res.status(400).json({ error: 'Delivery location is required for delivery' });
+    }
+    const notes = String(req.body.notes || '').trim().slice(0, 500);
+
+    // Duplicate guard: one active direct reservation per (part, buyer).
+    const dup = await Reservation.findOne({
+      part_id: part._id,
+      buyer_org_id: user._id,
+      offer_id: null,
+      status: 'active',
+    }).lean();
+    if (dup) return res.status(409).json({ error: 'You already have an active booking for this part' });
+
+    const now = new Date();
+    let claimed;
+    if (!trackedQty) {
+      claimed = await Part.findOneAndUpdate(
+        { _id: part._id, status: 'available' },
+        { $set: { status: 'reserved' } },
+        { new: true }
+      );
+    } else {
+      claimed = await Part.findOneAndUpdate(
+        { _id: part._id, status: 'available', qty: { $gte: n } },
+        { $inc: { qty: -n } },
+        { new: true }
+      );
+      if (claimed && claimed.qty <= 0) {
+        await Part.updateOne({ _id: part._id, qty: { $lte: 0 }, status: 'available' }, { $set: { status: 'reserved' } });
+        claimed.status = 'reserved';
+      }
+    }
+    if (!claimed) {
+      return res.status(409).json({ error: 'Stock was just claimed or is insufficient' });
+    }
+
+    let reservation;
+    try {
+      reservation = await Reservation.create({
+        request_id: null,
+        part_id: part._id,
+        holder_org_id: part.owner_id,
+        code: crypto.randomBytes(3).toString('hex').toUpperCase(),
+        status: 'active',
+        buyer_org_id: user._id,
+        supplier_org_id: part.owner_id,
+        offer_id: null,
+        reserved_qty: n,
+        agreed_price: agreedPrice,
+        delivery_mode: deliveryMode,
+        delivery_location: deliveryMode === 'delivery' ? deliveryLocation : '',
+        notes,
+        created_at: now,
+        updated_at: now,
+        expires_at: new Date(now.getTime() + RESERVE_LOCK_MS),
+      });
+    } catch (createErr) {
+      if (!trackedQty) {
+        await Part.updateOne({ _id: part._id, status: 'reserved' }, { $set: { status: 'available' } });
+      } else {
+        await Part.updateOne({ _id: part._id }, { $inc: { qty: n } });
+        await Part.updateOne({ _id: part._id, status: 'reserved', qty: { $gt: 0 } }, { $set: { status: 'available' } });
+      }
+      throw createErr;
+    }
+
+    const owner = await User.findById(part.owner_id).lean();
+    const supplierName = owner ? owner.org_name : 'the supplier';
+    const partLabel = `${part.name}${part.part_no ? ` (${part.part_no})` : ''}`;
+    await notify(part.owner_id, 'reservation_created', {
+      actorOrgId: user._id,
+      title: `New booking for ${part.name}`.slice(0, 140),
+      message: `${user.org_name || 'A buyer'} reserved ${partLabel} × ${n}${agreedPrice != null ? ` at ₹${agreedPrice}/unit` : ''}. Code ${reservation.code}`.slice(0, 500),
+      reservationId: reservation._id,
+      dedupeKey: `reservation-created:${reservation._id}:supplier`,
+    });
+    await notify(user._id, 'reservation_created', {
+      actorOrgId: part.owner_id,
+      title: `Booking confirmed for ${part.name}`.slice(0, 140),
+      message: `${partLabel} × ${n} held at ${supplierName} — ${deliveryMode === 'delivery' ? 'delivery' : 'pickup'}. Code ${reservation.code}`.slice(0, 500),
+      reservationId: reservation._id,
+      dedupeKey: `reservation-created:${reservation._id}:buyer`,
+    });
+
+    const publicParty = (u) =>
+      u ? {
+        id: String(u._id),
+        org_name: u.org_name,
+        org_type: u.org_type,
+        city: u.city,
+        area: u.area,
+        phone: u.contact_phone || u.phone,
+      } : null;
+    res.status(201).json({
+      ok: true,
+      reservation: {
+        ...reservation.toJSON(),
+        supplier: publicParty(owner),
+        buyer: publicParty(user),
+      },
+      expires_in_minutes: 120,
+    });
+  } catch (err) {
+    console.error('[parts/book]', err);
+    res.status(500).json({ error: 'Could not book the part.' });
   }
 });
 
@@ -174,7 +345,7 @@ router.post('/:id/verify', requireUser, async (req, res) => {
   }
 });
 
-router.patch('/:id', requireUser, upload.single('photo'), async (req, res) => {
+router.patch('/:id', requireUser, photoUpload, async (req, res) => {
   const user = req.user;
   try {
     const part = await Part.findById(req.params.id);

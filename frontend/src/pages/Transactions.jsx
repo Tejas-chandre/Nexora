@@ -105,9 +105,7 @@ export default function Transactions() {
           title={
             applied.q || applied.from || applied.to
               ? 'No transactions match your filters'
-              : tab === 'purchases'
-                ? 'No completed purchases yet'
-                : 'No completed sales yet'
+              : 'No completed transactions yet.'
           }
         >
           {tab === 'purchases'

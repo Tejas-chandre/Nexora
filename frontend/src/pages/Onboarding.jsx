@@ -13,7 +13,7 @@ import { submitOnboarding } from '../services/authApi';
 import { useAuth } from '../context/AuthContext';
 
 export default function Onboarding() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const nav = useNavigate();
 
   if (user?.onboarded) return <Navigate to="/dashboard" replace />;
@@ -44,6 +44,7 @@ export default function Onboarding() {
         lat: form.lat === '' ? undefined : Number(form.lat),
         lng: form.lng === '' ? undefined : Number(form.lng),
       });
+      await refreshUser();
       nav('/dashboard');
     } catch (e2) {
       setErr(e2);

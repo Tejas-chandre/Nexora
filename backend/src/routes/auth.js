@@ -50,8 +50,15 @@ function publicUser(u) {
     city: u.city,
     area: u.area,
     address: u.address,
+    unit_number: u.unit_number,
+    locality: u.locality,
+    district: u.district,
+    state: u.state,
+    pincode: u.pincode,
+    country: u.country,
     lat: u.lat,
     lng: u.lng,
+    maps_url: u.maps_url,
     onboarded: u.onboarded,
     email_verified: u.email_verified,
     suspended: !!u.suspended,
@@ -302,18 +309,25 @@ router.post('/password/reset', async (req, res) => {
 
 router.post('/onboarding', requireUser, async (req, res) => {
   try {
-    const { orgName, city, area, address, lat, lng } = req.body || {};
+    const { orgName, city, area, address, unitNumber, locality, district, state, pincode, country, lat, lng, mapsUrl } = req.body || {};
     const u = req.user;
     if (orgName && String(orgName).trim()) u.org_name = String(orgName).trim();
     if (city && String(city).trim()) u.city = String(city).trim();
     if (area !== undefined) u.area = String(area || '').trim();
     if (address !== undefined) u.address = String(address || '').trim();
+    if (unitNumber !== undefined) u.unit_number = String(unitNumber || '').trim();
+    if (locality !== undefined) u.locality = String(locality || '').trim();
+    if (district !== undefined) u.district = String(district || '').trim();
+    if (state !== undefined) u.state = String(state || '').trim();
+    if (pincode !== undefined) u.pincode = String(pincode || '').trim();
+    if (country && String(country).trim()) u.country = String(country).trim();
     const latN = Number(lat);
     const lngN = Number(lng);
     if (Number.isFinite(latN) && Number.isFinite(lngN) && latN !== 0 && lngN !== 0) {
       u.lat = latN;
       u.lng = lngN;
     }
+    if (mapsUrl !== undefined) u.maps_url = String(mapsUrl || '').trim();
     u.onboarded = true;
     await u.save();
     res.json({ ok: true, user: publicUser(u) });

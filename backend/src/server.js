@@ -118,6 +118,7 @@ function countHit(key, max, res) {
 }
 
 app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
   const pathOnly = req.originalUrl.split('?')[0];
 
   // Health pings never consume rate budget.
@@ -241,13 +242,14 @@ async function sweepExpired() {
     const Reservation = require('./models/Reservation');
     const Request = require('./models/Request');
     const Part = require('./models/Part');
+    const Offer = require('./models/Offer');
 
     const now = new Date();
 
     const expiredReservations = await Reservation.find({
       status: 'active',
       expires_at: { $lte: now },
-    }).select('_id request_id part_id reserved_qty');
+    }).select('_id request_id part_id offer_id reserved_qty');
 
     for (const reservation of expiredReservations) {
       // Update only if the reservation is still active.
@@ -258,7 +260,7 @@ async function sweepExpired() {
           expires_at: { $lte: now },
         },
         {
-          $set: { status: 'expired' },
+          $set: { status: 'expired', updated_at: now },
         }
       );
 
@@ -272,22 +274,48 @@ async function sweepExpired() {
           status: 'reserved',
         },
         {
-          $set: { status: 'pending' },
+          $set: { status: 'pending', reserved_part_id: null, reserved_at: null },
         }
       );
 
+      if (reservation.offer_id) {
+        await Offer.updateOne(
+          { _id: reservation.offer_id, status: 'reserved' },
+          { $set: { status: 'expired', updated_at: now } }
+        );
+      }
+
       // For deal reservations (qty was decremented at accept), restore stock on expiry.
-      if (reservation.reserved_qty != null && reservation.reserved_qty > 0) {
+      if (reservation.offer_id && reservation.reserved_qty != null && reservation.reserved_qty > 0) {
         const partDoc = await Part.findById(reservation.part_id);
-        if (partDoc && partDoc.status === 'reserved') {
-          const op = { $set: { status: 'available' } };
+        if (partDoc) {
           if (!partDoc.qty_unknown && partDoc.qty != null) {
-            op.$inc = { qty: reservation.reserved_qty };
+            await Part.updateOne({ _id: reservation.part_id }, { $inc: { qty: reservation.reserved_qty } });
           }
-          await Part.updateOne(
-            { _id: reservation.part_id, status: 'reserved' },
-            op
-          );
+          if (partDoc.status === 'reserved') {
+            await Part.updateOne(
+              { _id: reservation.part_id, status: 'reserved' },
+              { $set: { status: 'available' } }
+            );
+          }
+        }
+      } else if (
+        !reservation.request_id &&
+        reservation.reserved_qty != null &&
+        reservation.reserved_qty > 0
+      ) {
+        // Direct booking (no request): qty was decremented at booking, restore it on expiry.
+        const partDoc = await Part.findById(reservation.part_id);
+        if (partDoc) {
+          if (!partDoc.qty_unknown && partDoc.qty != null) {
+            await Part.updateOne({ _id: reservation.part_id }, { $inc: { qty: reservation.reserved_qty } });
+          }
+          if (partDoc.status === 'reserved') {
+            await Part.updateOne(
+              { _id: reservation.part_id, status: 'reserved' },
+              { $set: { status: 'available' } }
+            );
+          }
         }
       } else {
         await Part.updateOne(

@@ -3,7 +3,7 @@
  * Live from GET /api/parts, verify via POST /api/parts/:id/verify.
  */
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Boxes, PackagePlus, RefreshCw, Pencil, ImageOff, Trash2 } from 'lucide-react';
 import { useApiRequest } from '../hooks/useApiRequest';
@@ -19,6 +19,22 @@ export default function Inventory() {
   const [busyId, setBusyId] = useState(null);
   const location = useLocation();
   const added = location.state?.added;
+
+  // Reload inventory when the page regains focus so listing changes made
+  // elsewhere (edit/delete/verify) are reflected without a manual refresh.
+  useEffect(() => {
+    const onFocus = () => reload();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') reload();
+    };
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [reload]);
 
   const parts = data?.parts || [];
 

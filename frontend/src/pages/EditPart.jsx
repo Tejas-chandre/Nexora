@@ -11,6 +11,7 @@ import Field from '../components/ui/Field.jsx';
 import Alert from '../components/ui/Alert.jsx';
 import Spinner from '../components/ui/Spinner.jsx';
 import PhotoInput from '../components/ui/PhotoInput.jsx';
+import { useAuth } from '../context/AuthContext';
 
 const CONDITIONS = [
   ['new', 'New'],
@@ -27,6 +28,7 @@ const STATUSES = [
 export default function EditPart() {
   const { id } = useParams();
   const nav = useNavigate();
+  const { refreshUser } = useAuth();
   const { data, error, loading } = useApiRequest(getMyParts);
   const [busy, setBusy] = useState(false);
   const [saveErr, setSaveErr] = useState(null);
@@ -82,6 +84,7 @@ export default function EditPart() {
         await updatePart(id, base);
       }
 
+      await refreshUser();
       nav('/inventory');
     } catch (e2) {
       setSaveErr(e2);

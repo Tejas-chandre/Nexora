@@ -1,16 +1,20 @@
+
 /**
  * Core HTTP client.
  *
  * Single place that knows about fetch, base paths, auth headers and error
  * shapes. Auth/token logic lives in services/authApi.js.
+ *
+ * Authentication uses sessionStorage so different browser tabs
+ * can maintain independent user sessions.
  */
 
-const TOKEN_KEY = 'ispp.token';
+export const TOKEN_STORAGE_KEY = 'ispp.token';
 const USER_KEY = 'ispp.user';
 
 export function getToken() {
   try {
-    return localStorage.getItem(TOKEN_KEY);
+    return sessionStorage.getItem(TOKEN_STORAGE_KEY);
   } catch {
     return null;
   }
@@ -18,8 +22,11 @@ export function getToken() {
 
 export function setToken(token) {
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    if (token) {
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
   } catch {
     /* storage unavailable */
   }
@@ -27,7 +34,7 @@ export function setToken(token) {
 
 export function getStoredUser() {
   try {
-    const raw = localStorage.getItem(USER_KEY);
+    const raw = sessionStorage.getItem(USER_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -36,8 +43,11 @@ export function getStoredUser() {
 
 export function setStoredUser(user) {
   try {
-    if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
-    else localStorage.removeItem(USER_KEY);
+    if (user) {
+      sessionStorage.setItem(USER_KEY, JSON.stringify(user));
+    } else {
+      sessionStorage.removeItem(USER_KEY);
+    }
   } catch {
     /* storage unavailable */
   }
@@ -52,7 +62,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body, form } = {}) {
+async function request(path, { method = 'GET', body, form, cache = 'no-store' } = {}) {
   const headers = {};
   const token = getToken();
 
@@ -76,6 +86,7 @@ async function request(path, { method = 'GET', body, form } = {}) {
       method,
       headers,
       body: payload,
+      cache,
     });
   } catch {
     throw new ApiError(
@@ -145,6 +156,7 @@ async function stream(path, body, { onDelta, signal } = {}) {
       headers,
       body: JSON.stringify(body),
       signal,
+      cache: 'no-store',
     });
   } catch {
     throw new ApiError(
@@ -231,7 +243,7 @@ async function stream(path, body, { onDelta, signal } = {}) {
 }
 
 export const http = {
-  get: (path) => request(path),
+  get: (path, options) => request(path, { ...options, method: 'GET' }),
 
   post: (path, body) =>
     request(path, { method: 'POST', body }),

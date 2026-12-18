@@ -53,6 +53,28 @@ export default function Notifications() {
     return () => clearInterval(t);
   }, [unreadReq.reload]);
 
+  // Reload notifications when the page regains focus so activity made
+  // elsewhere (read/mark all/offers/reservations) is reflected without a manual refresh.
+  useEffect(() => {
+    const onFocus = () => {
+      listReq.reload();
+      unreadReq.reload();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        listReq.reload();
+        unreadReq.reload();
+      }
+    };
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [listReq.reload, unreadReq.reload]);
+
   const items = listReq.data?.notifications || [];
   const total = listReq.data?.total ?? 0;
   const unreadCount = unreadReq.data?.count ?? 0;

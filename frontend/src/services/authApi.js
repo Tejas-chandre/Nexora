@@ -53,3 +53,7 @@ export async function resetPassword(token, password) {
 export async function submitOnboarding(data) {
   return http.post('/api/auth/onboarding', data);
 }
+
+export async function submitAddress(data) {
+  return http.post('/api/auth/onboarding', data);
+}
