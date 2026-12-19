@@ -44,10 +44,15 @@ export default function EditPart() {
     name: part?.name ?? '',
     part_no: part?.part_no ?? '',
     brand: part?.brand ?? '',
+    compatibility: part?.compatibility ?? '',
+    category: part?.category ?? '',
+    description: part?.description ?? '',
+    price: part?.price ?? '',
     qty: part?.qty ?? '',
-    qty_unknown: !!part?.qty_unknown,
+    qty_unknown: !!part?.qty_unknown || part?.qty == null,
     condition: part?.condition ?? 'used_good',
     status: part?.status ?? 'available',
+    is_public: part?.is_public !== false,
   };
 
   const set = (k) => (e) =>
@@ -65,10 +70,15 @@ export default function EditPart() {
         name: f.name,
         part_no: f.part_no,
         brand: f.brand,
+        compatibility: f.compatibility,
+        category: f.category,
+        description: f.description,
+        price: f.price,
         qty: f.qty_unknown ? undefined : f.qty,
         qty_unknown: f.qty_unknown,
         condition: f.condition,
         status: f.status,
+        is_public: f.is_public,
       };
 
       if (file) {
@@ -129,6 +139,23 @@ export default function EditPart() {
         </div>
 
         <div className="form-grid">
+          <Field label="Category" id="ep-category">
+            <input id="ep-category" className="input" value={f.category} onChange={set('category')} />
+          </Field>
+          <Field label="Unit price (₹)" id="ep-price">
+            <input id="ep-price" className="input" type="number" min="0" step="0.01" value={f.price} onChange={set('price')} />
+          </Field>
+        </div>
+
+        <Field label="Compatibility" id="ep-compatibility" help="Models, machines, or OEM references this part fits.">
+          <input id="ep-compatibility" className="input" value={f.compatibility} onChange={set('compatibility')} />
+        </Field>
+
+        <Field label="Description" id="ep-description">
+          <textarea id="ep-description" className="textarea" rows={3} maxLength={1000} value={f.description} onChange={set('description')} />
+        </Field>
+
+        <div className="form-grid">
           <Field label="Quantity" id="ep-qty">
             <input
               id="ep-qty"
@@ -153,6 +180,15 @@ export default function EditPart() {
             </label>
           </div>
         </div>
+
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={f.is_public}
+            onChange={(e) => setForms((prev) => ({ ...prev, [id]: { ...f, is_public: e.target.checked } }))}
+          />
+          Public listing — visible to other users in Discover
+        </label>
 
         <div className="form-grid">
           <Field label="Condition" id="ep-cond">

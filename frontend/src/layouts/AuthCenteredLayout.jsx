@@ -7,16 +7,7 @@ export default function AuthCenteredLayout({ title, lede, children }) {
     <div className="auth-centered-page">
       <header className="auth-centered-header">
         <Link to="/" className="auth-centered-brand" aria-label="NEXORA Home">
-          <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-            <rect width="32" height="32" rx="8" fill="currentColor" />
-            <path
-              d="M8 16L14 22L24 10"
-              stroke="var(--color-bg)"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          <img src="/sparex-logo.jpeg" alt="" width="36" height="36" />
           <span>NEXORA</span>
         </Link>
       </header>

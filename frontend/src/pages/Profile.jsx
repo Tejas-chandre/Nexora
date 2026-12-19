@@ -1,59 +1,246 @@
-/**
- * Organisation profile.
- *
- * PENDING BACKEND: the profile fields below are what the auth/org backend
- * will provide (email, category, verification status). Inventory and
- * request history come from the live API where available.
- */
+/** Organisation profile, saved locations, and activity. */
 
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
-import { MapPin, Phone, Mail, BadgeCheck, Clock3, ArrowRight, Edit2, Check, X, ExternalLink } from 'lucide-react';
+import {
+  MapPin,
+  Phone,
+  Mail,
+  BadgeCheck,
+  Clock3,
+  ArrowRight,
+  Edit2,
+  Check,
+  X,
+  ExternalLink,
+  LocateFixed,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApiRequest } from '../hooks/useApiRequest';
 import { getMyParts, getMyRequests } from '../services/catalogApi';
 import { submitAddress } from '../services/authApi';
 import Alert from '../components/ui/Alert.jsx';
+import { getBrowserLocation } from '../lib/location';
+
+const EMPTY_STATUS = { kind: '', text: '' };
+const EMPTY_PROFILE_LOCATION = {
+  city: '',
+  state: '',
+  pincode: '',
+  address: '',
+  locality: '',
+  district: '',
+};
+const EMPTY_BUSINESS_LOCATION = {
+  unit_number: '',
+  address: '',
+  locality: '',
+  area: '',
+  city: '',
+  district: '',
+  state: '',
+  pincode: '',
+  country: 'India',
+  maps_url: '',
+};
+
+function profileLocationFromUser(user) {
+  const location = user?.profileLocation || {};
+  return {
+    city: location.city || user?.city || '',
+    state: location.state || user?.state || '',
+    pincode: location.pincode || user?.pincode || '',
+    address: location.address || '',
+    locality: location.locality || '',
+    district: location.district || '',
+  };
+}
+
+function businessLocationFromUser(user) {
+  const location = user?.businessLocation || {};
+  return {
+    unit_number: location.unitNumber || user?.unit_number || '',
+    address: location.address || user?.address || '',
+    locality: location.locality || user?.locality || '',
+    area: location.area || user?.area || '',
+    city: location.city || user?.city || '',
+    district: location.district || user?.district || '',
+    state: location.state || user?.state || '',
+    pincode: location.pincode || user?.pincode || '',
+    country: location.country || user?.country || 'India',
+    maps_url: location.mapsUrl || user?.maps_url || '',
+  };
+}
+
+function validManualLocation(location) {
+  return Boolean(
+    location.city.trim() &&
+    location.state.trim() &&
+    /^[1-9]\d{5}$/.test(location.pincode.trim())
+  );
+}
 
 export default function Profile() {
   const { user, logout, updateUser } = useAuth();
   const [editingAddress, setEditingAddress] = useState(false);
-  const [addressForm, setAddressForm] = useState({
-    unit_number: user?.unit_number || '',
-    address: user?.address || '',
-    locality: user?.locality || '',
-    area: user?.area || '',
-    city: user?.city || '',
-    district: user?.district || '',
-    state: user?.state || '',
-    pincode: user?.pincode || '',
-    country: user?.country || 'India',
-    maps_url: user?.maps_url || '',
-  });
+  const [editingProfileLocation, setEditingProfileLocation] = useState(false);
+  const [addressForm, setAddressForm] = useState(() => businessLocationFromUser(user));
+  const [profileLocationForm, setProfileLocationForm] = useState(() => profileLocationFromUser(user));
+  const [locationSource, setLocationSource] = useState('manual');
+  const [profileLocationSource, setProfileLocationSource] = useState('manual');
+  const [coordinates, setCoordinates] = useState(null);
+  const [profileCoordinates, setProfileCoordinates] = useState(null);
+  const [locationMessage, setLocationMessage] = useState(EMPTY_STATUS);
+  const [profileLocationMessage, setProfileLocationMessage] = useState(EMPTY_STATUS);
+  const [addressError, setAddressError] = useState('');
+  const [profileLocationError, setProfileLocationError] = useState('');
+  const [businessGpsLoading, setBusinessGpsLoading] = useState(false);
+  const [profileGpsLoading, setProfileGpsLoading] = useState(false);
+  const [businessSaving, setBusinessSaving] = useState(false);
+  const [profileLocationSaving, setProfileLocationSaving] = useState(false);
   const parts = useApiRequest(getMyParts);
   const reqs = useApiRequest(getMyRequests);
 
-  const saveAddress = async () => {
+  async function captureLocation(kind) {
+    const isProfile = kind === 'profile';
+    const setLoading = isProfile ? setProfileGpsLoading : setBusinessGpsLoading;
+    const setMessage = isProfile ? setProfileLocationMessage : setLocationMessage;
+    setMessage(EMPTY_STATUS);
+    setLoading(true);
     try {
-      const savedUser = await submitAddress({
-        orgName: user?.org_name,
-        city: addressForm.city,
-        area: addressForm.area,
-        address: addressForm.address,
-        unitNumber: addressForm.unit_number,
-        locality: addressForm.locality,
-        district: addressForm.district,
-        state: addressForm.state,
-        pincode: addressForm.pincode,
-        country: addressForm.country,
-        mapsUrl: addressForm.maps_url,
-      });
-      if (savedUser && savedUser.user) updateUser(savedUser.user);
-      setEditingAddress(false);
-    } catch (err) {
-      alert('Failed to save address. Try again.');
+      const { coordinates: nextCoordinates, location } = await getBrowserLocation();
+      const missing = [
+        !location.city && 'city',
+        !location.state && 'state',
+        !/^[1-9]\d{5}$/.test(location.pincode) && '6-digit PIN code',
+      ].filter(Boolean);
+
+      if (isProfile) {
+        setProfileCoordinates(nextCoordinates);
+        setProfileLocationSource('gps');
+        setProfileLocationForm({
+          city: location.city,
+          state: location.state,
+          pincode: location.pincode,
+          address: location.address,
+          locality: location.locality,
+          district: location.district,
+        });
+      } else {
+        setCoordinates(nextCoordinates);
+        setLocationSource('gps');
+        setAddressForm((current) => ({
+          ...EMPTY_BUSINESS_LOCATION,
+          ...current,
+          unit_number: location.unitNumber,
+          address: location.address,
+          locality: location.locality,
+          area: location.locality,
+          city: location.city,
+          district: location.district,
+          state: location.state,
+          pincode: location.pincode,
+          country: location.country || current.country || 'India',
+        }));
+      }
+
+      setMessage(missing.length
+        ? {
+            kind: 'warn',
+            text: `Location found, but the address lookup did not include ${missing.join(', ')}. Fill in the missing fields before saving.`,
+          }
+        : {
+            kind: 'ok',
+            text: 'Current location and address found. Save to update this location.',
+          });
+    } catch (error) {
+      setMessage({ kind: 'err', text: error.message || 'Could not get your location.' });
+    } finally {
+      setLoading(false);
     }
-  };
+  }
+
+  function changeProfileLocation(next) {
+    setProfileLocationForm(next);
+    setProfileLocationSource('manual');
+    setProfileCoordinates(null);
+    setProfileLocationMessage(EMPTY_STATUS);
+  }
+
+  function changeBusinessLocation(next) {
+    setAddressForm(next);
+    setLocationSource('manual');
+    setCoordinates(null);
+    setLocationMessage(EMPTY_STATUS);
+  }
+
+  async function saveProfileLocation() {
+    if (!validManualLocation(profileLocationForm)) {
+      setProfileLocationError('Enter a city, state, and valid 6-digit PIN code.');
+      return;
+    }
+    setProfileLocationError('');
+    setProfileLocationSaving(true);
+    try {
+      const saved = await submitAddress({
+        city: profileLocationForm.city.trim(),
+        state: profileLocationForm.state.trim(),
+        pincode: profileLocationForm.pincode.trim(),
+        address: profileLocationForm.address.trim(),
+        locality: profileLocationForm.locality.trim(),
+        district: profileLocationForm.district.trim(),
+        country: 'India',
+        locationType: 'profile',
+        locationSource: profileLocationSource,
+        ...(profileLocationSource === 'gps' && profileCoordinates
+          ? { lat: profileCoordinates.latitude, lng: profileCoordinates.longitude }
+          : {}),
+      });
+      if (saved?.user) updateUser(saved.user);
+      setEditingProfileLocation(false);
+      setProfileLocationMessage({ kind: 'ok', text: 'Saved search location updated.' });
+    } catch (error) {
+      setProfileLocationError(error.message || 'Failed to save your search location.');
+    } finally {
+      setProfileLocationSaving(false);
+    }
+  }
+
+  async function saveBusinessLocation() {
+    if (!validManualLocation(addressForm)) {
+      setAddressError('Enter a city, state, and valid 6-digit PIN code.');
+      return;
+    }
+    setAddressError('');
+    setBusinessSaving(true);
+    try {
+      const saved = await submitAddress({
+        orgName: user?.org_name,
+        city: addressForm.city.trim(),
+        area: addressForm.area.trim(),
+        address: addressForm.address.trim(),
+        unitNumber: addressForm.unit_number.trim(),
+        locality: addressForm.locality.trim(),
+        district: addressForm.district.trim(),
+        state: addressForm.state.trim(),
+        pincode: addressForm.pincode.trim(),
+        country: addressForm.country.trim(),
+        mapsUrl: addressForm.maps_url.trim(),
+        locationType: 'business',
+        locationSource,
+        ...(locationSource === 'gps' && coordinates
+          ? { lat: coordinates.latitude, lng: coordinates.longitude }
+          : {}),
+      });
+      if (saved?.user) updateUser(saved.user);
+      setEditingAddress(false);
+      setLocationMessage({ kind: 'ok', text: 'Shop / Factory location updated.' });
+    } catch (error) {
+      setAddressError(error.message || 'Failed to save the business location.');
+    } finally {
+      setBusinessSaving(false);
+    }
+  }
 
   const category = {
     factory: 'Factory / Manufacturing Unit',
@@ -61,6 +248,7 @@ export default function Profile() {
     repair_shop: 'Repair and Maintenance Workshop',
     admin: 'Platform administrator',
   }[user?.org_category || user?.org_type] || 'Organisation';
+  const businessAddress = businessLocationFromUser(user);
 
   return (
     <div>
@@ -89,8 +277,9 @@ export default function Profile() {
             <SpecRow icon={Phone} label="Contact phone" value={user?.contact_phone || user?.phone || '—'} />
             <SpecRow
               icon={MapPin}
-              label="Location"
-              value={[user?.area, user?.city].filter(Boolean).join(', ') || 'Not set'}
+              label="Profile location"
+              value={[user?.profileLocation?.city || user?.city, user?.profileLocation?.state || user?.state]
+                .filter(Boolean).join(', ') || 'Not set'}
             />
             <SpecRow
               icon={BadgeCheck}
@@ -98,34 +287,74 @@ export default function Profile() {
               value={user?.role === 'admin' ? 'Administrator' : 'Administrator review'}
             />
 
-            <div className="address-section mt-4">
-              <div className="section-head">
-                <h4>Address</h4>
-                {editingAddress ? (
-                  <>
-                    <button className="btn small ghost" onClick={() => setEditingAddress(false)}>
-                      <X size={16} /> Cancel
-                    </button>
-                    <button className="btn small" onClick={saveAddress}>
-                      <Check size={16} /> Save
-                    </button>
-                  </>
-                ) : (
-                  <button className="btn small ghost" onClick={() => setEditingAddress(true)}>
-                    <Edit2 size={16} /> Edit
-                  </button>
-                )}
-              </div>
-              {editingAddress ? (
-                <AddressEditForm form={addressForm} onChange={setAddressForm} />
-              ) : (
-                <AddressViewBlock addr={user} />
+            <LocationCard
+              title="Saved search location"
+              summary={[
+                user?.profileLocation?.city || user?.city,
+                user?.profileLocation?.state || user?.state,
+                user?.profileLocation?.pincode || user?.pincode,
+              ].filter(Boolean).join(', ') || 'Not set'}
+              editing={editingProfileLocation}
+              onEdit={() => {
+                setProfileLocationForm(profileLocationFromUser(user));
+                setProfileLocationError('');
+                setProfileLocationMessage(EMPTY_STATUS);
+                setEditingProfileLocation(true);
+              }}
+              onCancel={() => {
+                setEditingProfileLocation(false);
+                setProfileLocationError('');
+              }}
+              onSave={saveProfileLocation}
+              saving={profileLocationSaving}
+              error={profileLocationError}
+              status={profileLocationMessage}
+            >
+              {editingProfileLocation && (
+                <LocationForm
+                  type="profile"
+                  form={profileLocationForm}
+                  onChange={changeProfileLocation}
+                  onUseGps={() => captureLocation('profile')}
+                  gpsLoading={profileGpsLoading}
+                  status={profileLocationMessage}
+                />
               )}
-            </div>
+            </LocationCard>
+
+            <LocationCard
+              title="Shop / Factory address"
+              summary={<AddressViewBlock addr={businessAddress} />}
+              editing={editingAddress}
+              onEdit={() => {
+                setAddressForm(businessLocationFromUser(user));
+                setAddressError('');
+                setLocationMessage(EMPTY_STATUS);
+                setEditingAddress(true);
+              }}
+              onCancel={() => {
+                setEditingAddress(false);
+                setAddressError('');
+              }}
+              onSave={saveBusinessLocation}
+              saving={businessSaving}
+              error={addressError}
+              status={locationMessage}
+            >
+              {editingAddress && (
+                <LocationForm
+                  type="business"
+                  form={addressForm}
+                  onChange={changeBusinessLocation}
+                  onUseGps={() => captureLocation('business')}
+                  gpsLoading={businessGpsLoading}
+                  status={locationMessage}
+                />
+              )}
+            </LocationCard>
 
             <Alert kind="info">
-              Profile editing, and the buyer/supplier capability toggles, land with the
-              auth/org backend phase.
+              Your exact profile coordinates are private. Discover uses the shop / factory location for seller distances and shows only its city and state.
             </Alert>
           </div>
         </div>
@@ -180,6 +409,118 @@ export default function Profile() {
   );
 }
 
+function LocationCard({
+  title,
+  summary,
+  editing,
+  onEdit,
+  onCancel,
+  onSave,
+  saving,
+  error,
+  status,
+  children,
+}) {
+  return (
+    <section className="profile-location-card">
+      <header className="profile-location-heading">
+        <h4>{title}</h4>
+        {!editing && (
+          <button className="btn small ghost" type="button" onClick={onEdit}>
+            <Edit2 size={15} /> Edit
+          </button>
+        )}
+      </header>
+      {editing ? (
+        <>
+          {children}
+          {error && <Alert kind="err">{error}</Alert>}
+          <div className="profile-location-actions">
+            <button className="btn small ghost" type="button" onClick={onCancel} disabled={saving}>
+              <X size={15} /> Cancel
+            </button>
+            <button className="btn small" type="button" onClick={onSave} disabled={saving}>
+              <Check size={15} /> {saving ? 'Saving…' : 'Save location'}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="profile-location-summary">{summary}</div>
+          {status.text && <Alert kind={status.kind}>{status.text}</Alert>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function LocationForm({ type, form, onChange, onUseGps, gpsLoading, status }) {
+  const isProfile = type === 'profile';
+  const fields = isProfile
+    ? [
+        { name: 'city', label: 'City', required: true },
+        { name: 'state', label: 'State', required: true },
+        { name: 'pincode', label: 'PIN code', required: true, inputMode: 'numeric', maxLength: 6 },
+        { name: 'address', label: 'Street address / landmark' },
+        { name: 'locality', label: 'Area / locality' },
+        { name: 'district', label: 'District' },
+      ]
+    : [
+        { name: 'unit_number', label: 'Building / unit number' },
+        { name: 'address', label: 'Street address' },
+        { name: 'locality', label: 'Locality' },
+        { name: 'area', label: 'Area / industrial zone' },
+        { name: 'city', label: 'City', required: true },
+        { name: 'district', label: 'District' },
+        { name: 'state', label: 'State', required: true },
+        { name: 'pincode', label: 'PIN code', required: true, inputMode: 'numeric', maxLength: 6 },
+        { name: 'country', label: 'Country' },
+        { name: 'maps_url', label: 'Maps URL', type: 'url' },
+      ];
+
+  return (
+    <div className="profile-location-form">
+      <div className="profile-location-gps-row">
+        <button
+          className="btn small secondary"
+          type="button"
+          onClick={onUseGps}
+          disabled={gpsLoading}
+        >
+          <LocateFixed size={15} />
+          {gpsLoading ? 'Getting location…' : 'Use current location'}
+        </button>
+        {gpsLoading && <span className="small muted" role="status">Getting GPS location and address…</span>}
+      </div>
+      {status.text && (
+        <div className="profile-location-form-status">
+          <Alert kind={status.kind}>{status.text}</Alert>
+        </div>
+      )}
+      <div className="profile-location-fields">
+        {fields.map(({ name, label, required, inputMode, maxLength, type: inputType }) => (
+          <label className="profile-location-field" key={name}>
+            <span>{label}{required && <span className="req"> *</span>}</span>
+            <input
+              className="input profile-location-input"
+              type={inputType || 'text'}
+              inputMode={inputMode}
+              maxLength={maxLength}
+              autoComplete={name === 'pincode' ? 'postal-code' : undefined}
+              value={form[name] || ''}
+              onChange={(event) => onChange({ ...form, [name]: event.target.value })}
+              required={required}
+            />
+          </label>
+        ))}
+      </div>
+      <p className="profile-location-hint">
+        GPS is requested only when you press the button. Manual addresses are checked with OpenStreetMap Nominatim.
+      </p>
+    </div>
+  );
+}
+
 function SpecRow({ icon: Icon, label, value }) {
   return (
     <div className="spec-row">
@@ -219,36 +560,6 @@ function AddressViewBlock({ addr }) {
           <ExternalLink size={13} />
         </a>
       )}
-    </div>
-  );
-}
-
-const ADDRESS_FIELDS = [
-  { name: 'unit_number', label: 'Unit / Building number' },
-  { name: 'address', label: 'Street address' },
-  { name: 'locality', label: 'Area / Locality' },
-  { name: 'area', label: 'Area / Neighborhood (legacy)' },
-  { name: 'city', label: 'City' },
-  { name: 'district', label: 'District' },
-  { name: 'state', label: 'State' },
-  { name: 'pincode', label: 'Pincode' },
-  { name: 'country', label: 'Country' },
-  { name: 'maps_url', label: 'Maps URL' },
-];
-
-function AddressEditForm({ form, onChange }) {
-  return (
-    <div className="address-form">
-      {ADDRESS_FIELDS.map(({ name, label }) => (
-        <div key={name}>
-          <label className="form-label">{label}</label>
-          <input
-            className="form-input"
-            value={form[name] || ''}
-            onChange={(e) => onChange({ ...form, [name]: e.target.value })}
-          />
-        </div>
-      ))}
     </div>
   );
 }

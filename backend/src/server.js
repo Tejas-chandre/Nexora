@@ -25,6 +25,7 @@ const { router: offersRouter } = require('./routes/offers');
 const { router: notificationsRouter } = require('./routes/notifications');
 const { router: reservationsRouter } = require('./routes/reservations');
 const { router: transactionsRouter } = require('./routes/transactions');
+const { router: ordersRouter } = require('./routes/orders');
 
 const app = express();
 
@@ -193,6 +194,7 @@ app.use('/api/offers', offersRouter);
 app.use('/api/notifications', notificationsRouter);
 app.use('/api/reservations', reservationsRouter);
 app.use('/api/transactions', transactionsRouter);
+app.use('/api/orders', ordersRouter);
 
 // --------------------------------------------------
 // 404 HANDLER
@@ -243,6 +245,9 @@ async function sweepExpired() {
     const Request = require('./models/Request');
     const Part = require('./models/Part');
     const Offer = require('./models/Offer');
+    const PurchaseOrder = require('./models/PurchaseOrder');
+    const { notify } = require('./services/notify');
+    const { releasePartStock } = require('./services/marketplaceStock');
 
     const now = new Date();
 
@@ -250,6 +255,91 @@ async function sweepExpired() {
       status: 'active',
       expires_at: { $lte: now },
     }).select('_id request_id part_id offer_id reserved_qty');
+    const expiredRequests = await Reservation.find({
+      status: 'pending',
+      expires_at: { $lte: now },
+    }).select('_id buyer_org_id supplier_org_id');
+
+    for (const reservation of expiredRequests) {
+      const result = await Reservation.updateOne(
+        { _id: reservation._id, status: 'pending', expires_at: { $lte: now } },
+        { $set: { status: 'expired', updated_at: now }, $unset: { active_key: 1 } }
+      );
+      if (result.modifiedCount === 0) continue;
+      await notify(reservation.buyer_org_id, 'reservation_expired', {
+        actorOrgId: reservation.supplier_org_id,
+        title: 'Reservation request expired',
+        message: 'The seller did not respond before the request expired.',
+        reservationId: reservation._id,
+        dedupeKey: `reservation-expired:${reservation._id}:buyer`,
+      });
+      await notify(reservation.supplier_org_id, 'reservation_expired', {
+        actorOrgId: reservation.buyer_org_id,
+        title: 'Reservation request expired',
+        message: 'A pending reservation request expired.',
+        reservationId: reservation._id,
+        dedupeKey: `reservation-expired:${reservation._id}:supplier`,
+      });
+    }
+
+    const expiredOrders = await PurchaseOrder.find({
+      status: 'pending',
+      expires_at: { $lte: now },
+    }).select('_id buyer_org_id supplier_org_id');
+    for (const order of expiredOrders) {
+      const result = await PurchaseOrder.updateOne(
+        { _id: order._id, status: 'pending', expires_at: { $lte: now } },
+        { $set: { status: 'expired', updated_at: now } }
+      );
+      if (result.modifiedCount === 0) continue;
+      await notify(order.buyer_org_id, 'purchase_expired', {
+        actorOrgId: order.supplier_org_id,
+        title: 'Purchase request expired',
+        message: 'The seller did not respond before the request expired.',
+        purchaseOrderId: order._id,
+        dedupeKey: `purchase-expired:${order._id}:buyer`,
+      });
+      await notify(order.supplier_org_id, 'purchase_expired', {
+        actorOrgId: order.buyer_org_id,
+        title: 'Purchase request expired',
+        message: 'A pending purchase request expired.',
+        purchaseOrderId: order._id,
+        dedupeKey: `purchase-expired:${order._id}:supplier`,
+      });
+    }
+
+    const expiredConfirmedOrders = await PurchaseOrder.find({
+      status: 'confirmed',
+      payment_status: 'pending',
+      expires_at: { $lte: now },
+    }).select('_id part_id quantity buyer_org_id supplier_org_id');
+    for (const order of expiredConfirmedOrders) {
+      const result = await PurchaseOrder.updateOne(
+        {
+          _id: order._id,
+          status: 'confirmed',
+          payment_status: 'pending',
+          expires_at: { $lte: now },
+        },
+        { $set: { status: 'expired', updated_at: now } }
+      );
+      if (result.modifiedCount === 0) continue;
+      await releasePartStock(Part, Reservation, order.part_id, order.quantity);
+      await notify(order.buyer_org_id, 'purchase_expired', {
+        actorOrgId: order.supplier_org_id,
+        title: 'Purchase hold expired',
+        message: 'The payment-pending purchase hold expired and stock was released.',
+        purchaseOrderId: order._id,
+        dedupeKey: `purchase-hold-expired:${order._id}:buyer`,
+      });
+      await notify(order.supplier_org_id, 'purchase_expired', {
+        actorOrgId: order.buyer_org_id,
+        title: 'Purchase hold expired',
+        message: 'The payment-pending purchase hold expired and stock was released.',
+        purchaseOrderId: order._id,
+        dedupeKey: `purchase-hold-expired:${order._id}:supplier`,
+      });
+    }
 
     for (const reservation of expiredReservations) {
       // Update only if the reservation is still active.
@@ -261,6 +351,7 @@ async function sweepExpired() {
         },
         {
           $set: { status: 'expired', updated_at: now },
+          $unset: { active_key: 1 },
         }
       );
 
@@ -285,49 +376,11 @@ async function sweepExpired() {
         );
       }
 
-      // For deal reservations (qty was decremented at accept), restore stock on expiry.
-      if (reservation.offer_id && reservation.reserved_qty != null && reservation.reserved_qty > 0) {
-        const partDoc = await Part.findById(reservation.part_id);
-        if (partDoc) {
-          if (!partDoc.qty_unknown && partDoc.qty != null) {
-            await Part.updateOne({ _id: reservation.part_id }, { $inc: { qty: reservation.reserved_qty } });
-          }
-          if (partDoc.status === 'reserved') {
-            await Part.updateOne(
-              { _id: reservation.part_id, status: 'reserved' },
-              { $set: { status: 'available' } }
-            );
-          }
-        }
-      } else if (
-        !reservation.request_id &&
-        reservation.reserved_qty != null &&
-        reservation.reserved_qty > 0
-      ) {
-        // Direct booking (no request): qty was decremented at booking, restore it on expiry.
-        const partDoc = await Part.findById(reservation.part_id);
-        if (partDoc) {
-          if (!partDoc.qty_unknown && partDoc.qty != null) {
-            await Part.updateOne({ _id: reservation.part_id }, { $inc: { qty: reservation.reserved_qty } });
-          }
-          if (partDoc.status === 'reserved') {
-            await Part.updateOne(
-              { _id: reservation.part_id, status: 'reserved' },
-              { $set: { status: 'available' } }
-            );
-          }
-        }
-      } else {
-        await Part.updateOne(
-          {
-            _id: reservation.part_id,
-            status: 'reserved',
-          },
-          {
-            $set: { status: 'available' },
-          }
-        );
-      }
+      const releasedQty =
+        reservation.offer_id || !reservation.request_id
+          ? Number(reservation.reserved_qty) || 0
+          : 0;
+      await releasePartStock(Part, Reservation, reservation.part_id, releasedQty);
     }
 
     if (expiredReservations.length > 0) {

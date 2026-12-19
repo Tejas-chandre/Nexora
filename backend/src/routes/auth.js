@@ -10,7 +10,7 @@
  *   POST /api/auth/logout
  *   POST /api/auth/password/forgot   {email}
  *   POST /api/auth/password/reset    {token, password}
- *   POST /api/auth/onboarding        {orgName, city, area, address, lat, lng}
+ *   POST /api/auth/onboarding        {orgName, city, state, pincode, locationSource, lat?, lng?, locationType?}
  */
 
 const express = require('express');
@@ -19,6 +19,12 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const User = require('../models/User');
 const { sendMail, otpEmail, resetEmail } = require('../services/mailer');
+const {
+  LocationError,
+  geoPoint,
+  geocodeManualAddress,
+  reverseGeocodeCoordinates,
+} = require('../services/location');
 
 const router = express.Router();
 
@@ -56,8 +62,35 @@ function publicUser(u) {
     state: u.state,
     pincode: u.pincode,
     country: u.country,
-    lat: u.lat,
-    lng: u.lng,
+    profileLocation: u.profileLocation
+      ? {
+          city: u.profileLocation.city,
+          state: u.profileLocation.state,
+          pincode: u.profileLocation.pincode,
+          area: u.profileLocation.area,
+          address: u.profileLocation.address,
+          locality: u.profileLocation.locality,
+          district: u.profileLocation.district,
+          source: u.profileLocation.source,
+          updatedAt: u.profileLocation.updatedAt,
+        }
+      : null,
+    businessLocation: u.businessLocation
+      ? {
+          city: u.businessLocation.city,
+          state: u.businessLocation.state,
+          pincode: u.businessLocation.pincode,
+          area: u.businessLocation.area,
+          address: u.businessLocation.address,
+          locality: u.businessLocation.locality,
+          district: u.businessLocation.district,
+          unitNumber: u.businessLocation.unitNumber,
+          country: u.businessLocation.country,
+          mapsUrl: u.businessLocation.mapsUrl,
+          source: u.businessLocation.source,
+          updatedAt: u.businessLocation.updatedAt,
+        }
+      : null,
     maps_url: u.maps_url,
     onboarded: u.onboarded,
     email_verified: u.email_verified,
@@ -305,35 +338,124 @@ router.post('/password/reset', async (req, res) => {
   }
 });
 
+router.post('/location/reverse', requireUser, async (req, res) => {
+  try {
+    const point = geoPoint(req.body?.latitude, req.body?.longitude);
+    const [longitude, latitude] = point.coordinates;
+    const location = await reverseGeocodeCoordinates(latitude, longitude);
+    res.json({ location });
+  } catch (err) {
+    console.error('[auth/location/reverse]', err);
+    const status = err instanceof LocationError ? err.status : 500;
+    res.status(status).json({
+      error: err instanceof LocationError ? err.message : 'Could not look up this location.',
+    });
+  }
+});
+
 /* ── Onboarding ───────────────────────────────────────────────────────── */
 
 router.post('/onboarding', requireUser, async (req, res) => {
   try {
-    const { orgName, city, area, address, unitNumber, locality, district, state, pincode, country, lat, lng, mapsUrl } = req.body || {};
+    const {
+      orgName,
+      city,
+      area,
+      address,
+      unitNumber,
+      locality,
+      district,
+      state,
+      pincode,
+      country,
+      lat,
+      lng,
+      mapsUrl,
+      locationSource = 'manual',
+      locationType,
+    } = req.body || {};
     const u = req.user;
-    if (orgName && String(orgName).trim()) u.org_name = String(orgName).trim();
-    if (city && String(city).trim()) u.city = String(city).trim();
-    if (area !== undefined) u.area = String(area || '').trim();
-    if (address !== undefined) u.address = String(address || '').trim();
-    if (unitNumber !== undefined) u.unit_number = String(unitNumber || '').trim();
-    if (locality !== undefined) u.locality = String(locality || '').trim();
-    if (district !== undefined) u.district = String(district || '').trim();
-    if (state !== undefined) u.state = String(state || '').trim();
-    if (pincode !== undefined) u.pincode = String(pincode || '').trim();
-    if (country && String(country).trim()) u.country = String(country).trim();
-    const latN = Number(lat);
-    const lngN = Number(lng);
-    if (Number.isFinite(latN) && Number.isFinite(lngN) && latN !== 0 && lngN !== 0) {
-      u.lat = latN;
-      u.lng = lngN;
+    if (!['profile', 'business', undefined].includes(locationType)) {
+      return res.status(400).json({ error: 'locationType must be profile or business.' });
     }
-    if (mapsUrl !== undefined) u.maps_url = String(mapsUrl || '').trim();
+    if (!['gps', 'manual'].includes(locationSource)) {
+      return res.status(400).json({ error: 'locationSource must be gps or manual.' });
+    }
+    const cityValue = String(city || '').trim();
+    const stateValue = String(state || '').trim();
+    const pincodeValue = String(pincode || '').trim();
+    if (
+      !cityValue ||
+      cityValue.length > 100 ||
+      !stateValue ||
+      stateValue.length > 100 ||
+      !/^[1-9]\d{5}$/.test(pincodeValue)
+    ) {
+      return res.status(400).json({ error: 'Enter a city, state, and valid 6-digit PIN code.' });
+    }
+    let point;
+    if (locationSource === 'gps') {
+      point = geoPoint(lat, lng);
+    } else {
+      point = await geocodeManualAddress({
+        city: cityValue,
+        state: stateValue,
+        pincode: pincodeValue,
+        country: country || 'India',
+        address,
+        locality: area || locality,
+      });
+    }
+
+    if (orgName && String(orgName).trim()) u.org_name = String(orgName).trim();
+    const updateProfile = !locationType || locationType === 'profile';
+    const updateBusiness = !locationType || locationType === 'business';
+    if (updateBusiness) {
+      u.city = cityValue;
+      if (area !== undefined) u.area = String(area || '').trim();
+      if (address !== undefined) u.address = String(address || '').trim();
+      if (unitNumber !== undefined) u.unit_number = String(unitNumber || '').trim();
+      if (locality !== undefined) u.locality = String(locality || '').trim();
+      if (district !== undefined) u.district = String(district || '').trim();
+      u.state = stateValue;
+      u.pincode = pincodeValue;
+      if (country && String(country).trim()) u.country = String(country).trim();
+      if (mapsUrl !== undefined) u.maps_url = String(mapsUrl || '').trim();
+    }
+    const now = new Date();
+    const locationValue = {
+      city: cityValue,
+      state: stateValue,
+      pincode: pincodeValue,
+      area: String(area || locality || '').trim(),
+      address: String(address || '').trim(),
+      locality: String(locality || '').trim(),
+      district: String(district || '').trim(),
+      unitNumber: String(unitNumber || '').trim(),
+      country: String(country || 'India').trim(),
+      mapsUrl: String(mapsUrl || '').trim(),
+      point,
+      source: locationSource,
+      updatedAt: now,
+    };
+    if (updateProfile) {
+      u.profileLocation = locationValue;
+      const { coordinates } = point;
+      u.lat = coordinates[1];
+      u.lng = coordinates[0];
+    }
+    if (updateBusiness) {
+      u.businessLocation = locationValue;
+    }
     u.onboarded = true;
     await u.save();
     res.json({ ok: true, user: publicUser(u) });
   } catch (err) {
     console.error('[auth/onboarding]', err);
-    res.status(500).json({ error: 'Could not save organisation details.' });
+    const status = err instanceof LocationError ? err.status : 500;
+    res.status(status).json({
+      error: err instanceof LocationError ? err.message : 'Could not save organisation details.',
+    });
   }
 });
 

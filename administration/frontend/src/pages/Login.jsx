@@ -31,6 +31,7 @@ export default function Login({ onLogin }) {
     <div className="auth-page">
       <div className="auth-container">
         <div className="auth-header">
+          <img className="auth-logo" src="/sparex-logo.jpeg" alt="NEXORA" width="48" height="48" />
           <h1 className="auth-title">Admin Login</h1>
           <p className="auth-subtitle">Welcome back! Please sign in to continue.</p>
         </div>

@@ -24,9 +24,14 @@ export default function AddPart() {
     name: '',
     part_no: '',
     brand: '',
+    compatibility: '',
+    category: '',
+    description: '',
+    price: '',
     qty: '1',
     qty_unknown: false,
     condition: 'used_good',
+    is_public: true,
   });
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -42,6 +47,11 @@ export default function AddPart() {
     fd.append('name', form.name);
     fd.append('part_no', form.part_no);
     fd.append('brand', form.brand);
+    fd.append('compatibility', form.compatibility);
+    fd.append('category', form.category);
+    fd.append('description', form.description);
+    fd.append('price', form.price);
+    fd.append('is_public', form.is_public);
     fd.append('condition', form.condition);
     fd.append('qty_unknown', form.qty_unknown);
     if (!form.qty_unknown) fd.append('qty', form.qty);
@@ -62,8 +72,7 @@ export default function AddPart() {
         <div>
           <h1>Add a spare part</h1>
           <p className="sub">
-            Listings are visible to nearby organisations. Contact details stay private
-            until someone reserves your part.
+            Add the inventory details and choose whether to publish it in Discover.
           </p>
         </div>
         <Link to="/inventory" className="btn small secondary">Cancel</Link>
@@ -89,6 +98,23 @@ export default function AddPart() {
             <input id="ap-brand" className="input" placeholder="SKF" value={form.brand} onChange={set('brand')} />
           </Field>
         </div>
+
+        <div className="form-grid">
+          <Field label="Category" id="ap-category">
+            <input id="ap-category" className="input" placeholder="Bearings" value={form.category} onChange={set('category')} />
+          </Field>
+          <Field label="Unit price (₹)" id="ap-price" help="Optional; required to accept purchase requests.">
+            <input id="ap-price" className="input" type="number" min="0" step="0.01" value={form.price} onChange={set('price')} />
+          </Field>
+        </div>
+
+        <Field label="Compatibility" id="ap-compatibility" help="Models, machines, or OEM references this part fits.">
+          <input id="ap-compatibility" className="input" placeholder="e.g. XYZ-200, Model A" value={form.compatibility} onChange={set('compatibility')} />
+        </Field>
+
+        <Field label="Description" id="ap-description">
+          <textarea id="ap-description" className="textarea" rows={3} maxLength={1000} value={form.description} onChange={set('description')} />
+        </Field>
 
         <div className="form-grid">
           <Field label="Quantity" id="ap-qty">
@@ -119,6 +145,15 @@ export default function AddPart() {
             onChange={(e) => setForm((f) => ({ ...f, qty_unknown: e.target.checked }))}
           />
           Quantity unknown — buyers call to confirm
+        </label>
+
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={form.is_public}
+            onChange={(e) => setForm((f) => ({ ...f, is_public: e.target.checked }))}
+          />
+          List publicly in Discover (buyers can request a reservation or purchase)
         </label>
 
         <PhotoInput file={file} onChange={setFile} />

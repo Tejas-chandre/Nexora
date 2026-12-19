@@ -10,6 +10,12 @@ import {
   cancelReservation,
   markPickedUp,
   rateRequest,
+  approveReservation,
+  rejectReservation,
+  getMyOrders,
+  confirmPurchaseOrder,
+  rejectPurchaseOrder,
+  cancelPurchaseOrder,
 } from '../services/catalogApi';
 
 import { StatusBadge } from '../components/ui/Badge.jsx';
@@ -19,9 +25,10 @@ import Spinner from '../components/ui/Spinner.jsx';
 import Stars from '../components/ui/Stars.jsx';
 
 const TABS = [
-  { key: 'active', label: 'Active' },
+  { key: 'active', label: 'Approved' },
+  { key: 'pending', label: 'Pending' },
   { key: 'picked_up', label: 'Picked up' },
-  { key: 'closed', label: 'Expired / cancelled' },
+  { key: 'closed', label: 'Closed' },
 ];
 
 function expiresIn(expiresAt, now) {
@@ -45,6 +52,7 @@ export default function Reservations() {
 }
 
 function ReservationsForAccount({ userId }) {
+  const [section, setSection] = useState('reservations');
   const [tab, setTab] = useState('active');
   const [message, setMessage] = useState(null);
   const [busyId, setBusyId] = useState(null);
@@ -57,6 +65,12 @@ function ReservationsForAccount({ userId }) {
     error,
     reload,
   } = useApiRequest(() => getMyReservations(null), { skip: !userId, deps: [userId] });
+  const {
+    data: ordersData,
+    loading: ordersLoading,
+    error: ordersError,
+    reload: reloadOrders,
+  } = useApiRequest(getMyOrders, { skip: !userId, deps: [userId] });
 
   // Update reservation expiry countdown.
   useEffect(() => {
@@ -68,11 +82,13 @@ function ReservationsForAccount({ userId }) {
   useEffect(() => {
     const refresh = () => {
       if (userId) reload();
+      if (userId) reloadOrders();
     };
 
     const onVisibilityChange = () => {
       if (userId && document.visibilityState === 'visible') {
         reload();
+        reloadOrders();
       }
     };
 
@@ -83,7 +99,7 @@ function ReservationsForAccount({ userId }) {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [reload, userId]);
+  }, [reload, reloadOrders, userId]);
 
   const reservations = data?.reservations || [];
 
@@ -91,15 +107,17 @@ function ReservationsForAccount({ userId }) {
     if (tab === 'active') {
       return reservation.status === 'active';
     }
+    if (tab === 'pending') return reservation.status === 'pending';
 
     if (tab === 'picked_up') {
       return reservation.status === 'picked_up';
     }
 
-    return ['expired', 'cancelled', 'closed'].includes(
+    return ['expired', 'cancelled', 'rejected', 'closed'].includes(
       reservation.status
     );
   });
+  const orders = ordersData?.orders || [];
 
   async function handleAction(reservation, action, successMessage) {
     setBusyId(reservation.id);
@@ -113,7 +131,7 @@ function ReservationsForAccount({ userId }) {
         text: successMessage,
       });
 
-      await reload();
+      await Promise.all([reload(), reloadOrders()]);
     } catch (err) {
       setMessage({
         ok: false,
@@ -130,12 +148,26 @@ function ReservationsForAccount({ userId }) {
         <div>
           <h1>Reservations</h1>
           <p className="sub">
-            Manage your reservations as a buyer or supplier.
-            Use the handover code when meeting in person.
+            Manage reservation requests, approved stock holds, and purchase orders as a buyer or supplier.
           </p>
         </div>
+        <div className="tabs" role="tablist" aria-label="Marketplace activity">
+          {[['reservations', 'Reservations'], ['orders', 'Purchase orders']].map(([key, label]) => (
+            <button
+              key={key}
+              role="tab"
+              aria-selected={section === key}
+              className={`tab${section === key ? ' on' : ''}`}
+              onClick={() => setSection(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
 
-        <div className="tabs" role="tablist">
+      {section === 'reservations' && (
+        <div className="tabs mb-3" role="tablist" aria-label="Reservation status">
           {TABS.map((item) => (
             <button
               key={item.key}
@@ -148,7 +180,7 @@ function ReservationsForAccount({ userId }) {
             </button>
           ))}
         </div>
-      </div>
+      )}
 
       {message && (
         <Alert kind={message.ok ? 'ok' : 'err'}>
@@ -156,30 +188,35 @@ function ReservationsForAccount({ userId }) {
         </Alert>
       )}
 
-      {error && (
+      {section === 'reservations' && error && (
         <Alert kind="err">
           {error.message || 'Unable to load reservations.'}
         </Alert>
       )}
+      {section === 'orders' && ordersError && <Alert kind="err">{ordersError.message}</Alert>}
 
-      {loading ? (
+      {section === 'reservations' && loading ? (
         <Spinner label="Loading reservations…" />
-      ) : list.length === 0 ? (
+      ) : section === 'reservations' && list.length === 0 ? (
         <EmptyState
           icon={Handshake}
           title={
             tab === 'active'
-              ? 'No active reservations'
-              : tab === 'picked_up'
+              ? 'No approved reservations'
+              : tab === 'pending'
+                ? 'No pending reservation requests'
+                : tab === 'picked_up'
                 ? 'Nothing picked up yet'
-                : 'No expired or cancelled reservations'
+                : 'No closed reservations'
           }
         >
           {tab === 'active'
-            ? 'Your active reservations will appear here.'
-            : 'Your completed, expired, or cancelled reservations will appear here.'}
+            ? 'Seller-approved reservations will appear here.'
+            : tab === 'pending'
+              ? 'Reservation requests awaiting seller approval will appear here.'
+              : 'Rejected, expired, cancelled, and completed reservations will appear here.'}
         </EmptyState>
-      ) : (
+      ) : section === 'reservations' ? (
         list.map((r) => (
           <div key={r.id} className="panel feed-card">
             <div className="row between wrap">
@@ -193,7 +230,7 @@ function ReservationsForAccount({ userId }) {
                   {r.role === 'buyer' ? 'You: buyer' : 'You: supplier'}
                 </span>
 
-                <StatusBadge status={r.status} />
+                <StatusBadge status={r.status === 'active' ? 'approved' : r.status} />
               </div>
             </div>
 
@@ -215,10 +252,44 @@ function ReservationsForAccount({ userId }) {
                   '—'}
               </span>
 
-              <span className="tiny faint mono">
-                Code {r.code || '—'}
-              </span>
+              {r.code && <span className="tiny faint mono">Handover code {r.code}</span>}
             </div>
+
+            {r.status === 'pending' && (
+              <div className="row between wrap mt-2">
+                <span className="tiny faint">
+                  Awaiting seller approval · request expires {new Date(r.expires_at).toLocaleString()}
+                </span>
+                <div className="row">
+                  {r.role === 'supplier' ? (
+                    <>
+                      <button
+                        className="btn small"
+                        disabled={busyId === r.id}
+                        onClick={() => handleAction(r, () => approveReservation(r.id), 'Reservation approved and stock held.')}
+                      >
+                        Approve
+                      </button>
+                      <button
+                        className="btn small danger"
+                        disabled={busyId === r.id}
+                        onClick={() => handleAction(r, () => rejectReservation(r.id), 'Reservation request rejected.')}
+                      >
+                        Reject
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="btn small secondary"
+                      disabled={busyId === r.id}
+                      onClick={() => handleAction(r, () => cancelReservation(r.id), 'Reservation request cancelled.')}
+                    >
+                      Cancel request
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {r.status === 'active' && (
               <>
@@ -290,6 +361,65 @@ function ReservationsForAccount({ userId }) {
             )}
           </div>
         ))
+      ) : ordersLoading ? (
+        <Spinner label="Loading purchase orders…" />
+      ) : orders.length === 0 ? (
+        <EmptyState icon={Handshake} title="No purchase orders yet">
+          Purchase requests you send or receive will appear here. Payment is not processed by this marketplace.
+        </EmptyState>
+      ) : (
+        orders.map((order) => {
+          const role = order.role || (String(order.buyer_org_id) === String(userId) ? 'buyer' : 'supplier');
+          return (
+            <div key={order.id} className="panel feed-card">
+              <div className="row between wrap">
+                <div className="entity-title">{order.part?.name || 'Part'}</div>
+                <StatusBadge status={order.status} />
+              </div>
+              <div className="entity-sub mt-2">
+                {order.quantity} × ₹{Number(order.unit_price).toLocaleString('en-IN')} · Total ₹{Number(order.total_price).toLocaleString('en-IN')}
+              </div>
+              <div className="row between wrap mt-2">
+                <span className="tiny faint">
+                  {role === 'buyer' ? 'Seller' : 'Buyer'}: {role === 'buyer' ? order.supplier?.org_name : order.buyer?.org_name}
+                </span>
+                <span className="badge warn">Payment pending</span>
+              </div>
+              <div className="row between wrap mt-3">
+                <span className="tiny faint">{new Date(order.created_at).toLocaleString()}</span>
+                <div className="row">
+                  {role === 'supplier' && order.status === 'pending' && (
+                    <>
+                      <button
+                        className="btn small"
+                        disabled={busyId === order.id}
+                        onClick={() => handleAction(order, () => confirmPurchaseOrder(order.id), 'Purchase request confirmed. Payment is still pending.')}
+                      >
+                        Confirm order
+                      </button>
+                      <button
+                        className="btn small danger"
+                        disabled={busyId === order.id}
+                        onClick={() => handleAction(order, () => rejectPurchaseOrder(order.id), 'Purchase request rejected.')}
+                      >
+                        Reject
+                      </button>
+                    </>
+                  )}
+                  {role === 'buyer' && ['pending', 'confirmed'].includes(order.status) && (
+                    <button
+                      className="btn small secondary"
+                      disabled={busyId === order.id}
+                      onClick={() => handleAction(order, () => cancelPurchaseOrder(order.id), 'Purchase request cancelled.')}
+                    >
+                      Cancel request
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })
       )}
     </div>
   );

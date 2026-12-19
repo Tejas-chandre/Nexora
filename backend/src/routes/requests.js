@@ -12,6 +12,7 @@ const { requireUser } = require('./auth');
 const { norm } = require('../utils');
 const { finalizeReservation } = require('../services/transaction');
 const { notify } = require('../services/notify');
+const { withoutExactCoordinates } = require('../services/location');
 const {
   isRequestOpen,
   requestDistanceKm,
@@ -98,8 +99,9 @@ function publicUserFull(u) {
 
 function publicReq(r) {
   const plain = r.toJSON ? r.toJSON() : r;
+  const publicFields = withoutExactCoordinates(plain);
   return {
-    ...plain,
+    ...publicFields,
     id: plain.id || String(plain._id),
     photo: plain.photo || undefined,
     mine: false,
@@ -209,8 +211,8 @@ router.post('/', requireUser, photoUpload, async (req, res) => {
     const conditionPreference = ['any', 'new', 'used_good', 'used_fair', 'reconditioned'].includes(b.condition_preference)
       ? b.condition_preference
       : 'any';
-    const reqLat = b.lat !== '' && b.lat != null ? Number(b.lat) : req.user.lat;
-    const reqLng = b.lng !== '' && b.lng != null ? Number(b.lng) : req.user.lng;
+    const reqLat = req.user.lat;
+    const reqLng = req.user.lng;
 
     const r = await Request.create({
       org_id: req.user._id,

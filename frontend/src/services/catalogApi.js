@@ -27,9 +27,17 @@ export const getHealth = () => http.get('/api/health');
 /** GET /api/parts — parts owned by the signed-in organisation. */
 export const getMyParts = () => http.get('/api/parts');
 
-/** GET /api/parts/nearby?q&brand&radius_km — scored discovery search. */
-export const searchNearbyParts = ({ q, brand, radiusKm }) =>
-  http.get(`/api/parts/nearby${json({ q, brand, radius_km: radiusKm })}`);
+/** GET /api/parts/nearby — authenticated, paginated radius search from saved profile location. */
+export const searchNearbyParts = ({ q, brand, radiusKm, category, sort, page, pageSize }) =>
+  http.get(`/api/parts/nearby${json({
+    q,
+    brand,
+    radius_km: radiusKm,
+    category,
+    sort,
+    page,
+    page_size: pageSize,
+  })}`);
 
 /** GET /api/parts/:id — part detail. */
 export const getPart = (id) => http.get(`/api/parts/${id}`);
@@ -50,7 +58,7 @@ export const updatePartForm = (id, form) => http.patchForm(`/api/parts/${id}`, f
 export const verifyPart = (id, body = {}) => http.post(`/api/parts/${id}/verify`, body);
 
 /**
- * POST /api/parts/:id/book — book (reserve) a listed part directly from discovery.
+ * POST /api/parts/:id/book — request a seller-approved reservation.
  * body: { qty, agreed_price?, delivery_mode?, delivery_location?, notes? }
  */
 export const bookPart = (id, body) => http.post(`/api/parts/${id}/book`, body);
@@ -173,6 +181,29 @@ export const getMyReservations = (status) =>
 
 /** POST /api/reservations/:id/cancel — cancel an active deal reservation. */
 export const cancelReservation = (id) => http.post(`/api/reservations/${id}/cancel`, {});
+export const approveReservation = (id) => http.post(`/api/reservations/${id}/approve`, {});
+export const rejectReservation = (id) => http.post(`/api/reservations/${id}/reject`, {});
+
+/* ── Purchase requests (current backend: /api/orders) ─────────────────── */
+
+/** GET /api/orders/mine — purchase orders involving the signed-in user. */
+export const getMyOrders = () => http.get('/api/orders/mine');
+
+/** GET /api/orders/incoming — purchase requests for my listings. */
+export const getIncomingOrders = (status) =>
+  http.get(`/api/orders/incoming${json({ status })}`);
+
+/** POST /api/orders — create a purchase request with payment pending. */
+export const createPurchaseOrder = (body) => http.post('/api/orders', body);
+
+/** POST /api/orders/:id/confirm — seller accepts and atomically claims stock. */
+export const confirmPurchaseOrder = (id) => http.post(`/api/orders/${id}/confirm`, {});
+
+/** POST /api/orders/:id/reject — seller declines a pending request. */
+export const rejectPurchaseOrder = (id) => http.post(`/api/orders/${id}/reject`, {});
+
+/** POST /api/orders/:id/cancel — buyer cancels a pending/confirmed request. */
+export const cancelPurchaseOrder = (id) => http.post(`/api/orders/${id}/cancel`, {});
 
 /* ── Transactions (current backend: /api/transactions) ────────────────── */
 

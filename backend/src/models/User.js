@@ -2,6 +2,44 @@ const mongoose = require('mongoose');
 
 const ORG_TYPES = ['factory', 'dealer', 'repair_shop', 'admin'];
 
+const savedLocationSchema = new mongoose.Schema(
+  {
+    city: { type: String, default: '' },
+    state: { type: String, default: '' },
+    pincode: { type: String, default: '' },
+    area: { type: String, default: '' },
+    address: { type: String, default: '' },
+    locality: { type: String, default: '' },
+    district: { type: String, default: '' },
+    unitNumber: { type: String, default: '' },
+    country: { type: String, default: 'India' },
+    mapsUrl: { type: String, default: '' },
+    point: {
+      type: {
+        type: String,
+        enum: ['Point'],
+        required: true,
+      },
+      coordinates: {
+        type: [Number],
+        required: true,
+        validate: {
+          validator: (coordinates) =>
+            coordinates.length === 2 &&
+            coordinates[0] >= -180 &&
+            coordinates[0] <= 180 &&
+            coordinates[1] >= -90 &&
+            coordinates[1] <= 90,
+          message: 'Location coordinates must be [longitude, latitude].',
+        },
+      },
+    },
+    source: { type: String, enum: ['gps', 'manual'], required: true },
+    updatedAt: { type: Date, required: true },
+  },
+  { _id: false }
+);
+
 const userSchema = new mongoose.Schema(
   {
     // Legacy phone-based accounts (seed data) may lack email; new accounts require it.
@@ -24,6 +62,8 @@ const userSchema = new mongoose.Schema(
     country: { type: String, default: 'India' },
     lat: { type: Number, default: null },
     lng: { type: Number, default: null },
+    profileLocation: { type: savedLocationSchema, default: null },
+    businessLocation: { type: savedLocationSchema, default: null },
     maps_url: { type: String, default: '' },
     email_verified: { type: Boolean, default: false },
     onboarded: { type: Boolean, default: false },
@@ -35,6 +75,8 @@ const userSchema = new mongoose.Schema(
   },
   { timestamps: false, toJSON: { virtuals: true }, toObject: { virtuals: true } }
 );
+
+userSchema.index({ 'businessLocation.point': '2dsphere' });
 
 userSchema.virtual('id').get(function () {
   return String(this._id);

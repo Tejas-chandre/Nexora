@@ -56,7 +56,13 @@ export default function PartDetail() {
 
   function openBook() {
     setBookErr(null);
-    setBookForm({ qty: '', unit_price: '', delivery_mode: 'pickup', delivery_location: '', notes: '' });
+    setBookForm({
+      qty: '',
+      unit_price: p.price == null ? '' : String(p.price),
+      delivery_mode: 'pickup',
+      delivery_location: '',
+      notes: '',
+    });
     setBookOpen(true);
   }
 
@@ -108,7 +114,7 @@ export default function PartDetail() {
       if (bookForm.notes.trim()) body.notes = bookForm.notes.trim();
 
       const res = await bookPart(p.id, body);
-      setBooked({ reservation: res.reservation, expires_in_minutes: res.expires_in_minutes ?? 120 });
+      setBooked({ reservation: res.reservation, expires_in_hours: res.expires_in_hours ?? 48 });
       await reload();
       setBookOpen(false);
     } catch (err) {
@@ -153,7 +159,9 @@ export default function PartDetail() {
           <div className="panel mt-4">
             <SpecRow label="Part number" value={p.part_no || '—'} mono />
             <SpecRow label="Brand" value={p.brand || '—'} />
+            <SpecRow label="Category" value={p.category || '—'} />
             <SpecRow label="Condition" value={conditionLabel(p.condition) || '—'} />
+            <SpecRow label="Unit price" value={formatMoney(p.price)} />
             <SpecRow label="Held by" value={p.owner_name || '—'} />
             {p.owner_location && <SpecRow label="Location" value={p.owner_location} />}
             <SpecRow
@@ -164,6 +172,7 @@ export default function PartDetail() {
               label="Listed"
               value={p.created_at ? new Date(p.created_at).toLocaleDateString() : '—'}
             />
+            {p.description && <SpecRow label="Description" value={p.description} />}
           </div>
 
           {/* ── Book This Part action ────────────────────────────── */}
@@ -183,7 +192,7 @@ export default function PartDetail() {
             </div>
           ) : (
             <button className="btn large block" style={{ marginTop: 12 }} onClick={openBook}>
-              Book This Part
+              Request Reservation
             </button>
           )}
         </div>
@@ -194,8 +203,8 @@ export default function PartDetail() {
         <Alert kind="ok" style={{ marginTop: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
             <div>
-              <strong>Booking confirmed.</strong> Code <code>{booked.reservation.code}</code>{' '}
-              · valid for {booked.expires_in_minutes} minutes.
+              <strong>Reservation request sent.</strong> The seller must approve it before stock is held.{' '}
+              It expires in {booked.expires_in_hours} hours if unanswered.
               <br />
               This reservation appears on your{' '}
               <Link to="/reservations">Reservations</Link> page.
@@ -224,7 +233,7 @@ export default function PartDetail() {
           <>
             <div className="inv-modal-head">
               <div style={{ minWidth: 0 }}>
-                <h1 id="book-modal-title">Book This Part</h1>
+                <h1 id="book-modal-title">Request a Reservation</h1>
                 <div className="entity-sub mt-1">
                   {p.name}
                   {p.part_no ? ` (${p.part_no})` : ''}
@@ -359,7 +368,7 @@ export default function PartDetail() {
                   Cancel
                 </button>
                 <button type="submit" className="btn" disabled={bookBusy}>
-                  {bookBusy ? 'Booking…' : 'Confirm Booking'}
+                  {bookBusy ? 'Sending…' : 'Send Reservation Request'}
                 </button>
               </div>
             </form>

@@ -15,6 +15,7 @@ const STATUS_KIND = {
   expired: 'bad',
   unavailable: 'bad',
   approved: 'ok',
+  confirmed: 'ok',
   rejected: 'bad',
   verified: 'ok',
   accepted: 'ok',

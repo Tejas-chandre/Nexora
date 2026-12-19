@@ -137,7 +137,7 @@ export default function Landing() {
           <TrustBadge icon={<ShieldCheck size={20} />} title="Administered onboarding" text="Registration, email verification and administrator approval — trading unlocks only after all three." />
           <TrustBadge icon={<RefreshCw size={20} />} title="Freshness badges" text="Each listing shows when its owner last verified the stock is really on the shelf — verified recently, verified, or outdated." />
           <TrustBadge icon={<Star size={20} />} title="Ratings at handover" text="Every completed handover closes with a 1–5 star rating, building an organisation-level reliability record." />
-          <TrustBadge icon={<Handshake size={20} />} title="Contact privacy" text="Contact details stay hidden until a reservation is made. Discovery never exposes who holds what until both sides commit." />
+          <TrustBadge icon={<Handshake size={20} />} title="Contact privacy" text="Public listings show seller organisation and location; direct contact details stay private until a reservation is approved." />
         </div>
       </LandSection>
 

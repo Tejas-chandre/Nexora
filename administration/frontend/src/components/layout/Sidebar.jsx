@@ -28,6 +28,7 @@ export default function Sidebar({ onLogout }) {
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
+        <img className="sidebar-logo" src="/sparex-logo.jpeg" alt="NEXORA" width="36" height="36" />
         <h1 className="sidebar-title">NEXORA</h1>
         <span className="sidebar-tag">Admin</span>
       </div>

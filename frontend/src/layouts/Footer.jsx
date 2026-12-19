@@ -7,11 +7,7 @@ export default function Footer() {
         <div className="footer-grid">
           <div className="foot-brand">
             <div className="nav-brand">
-              <svg width="24" height="24" viewBox="0 0 30 30" fill="none" aria-hidden="true">
-                <rect x="1" y="1" width="28" height="28" rx="6" fill="var(--accent-dim)" stroke="var(--accent-line)" strokeWidth="1.2" />
-                <circle cx="15" cy="15" r="5.2" stroke="var(--accent)" strokeWidth="2" fill="none" />
-                <path d="M15 4.5v3M15 22.5v3M4.5 15h3M22.5 15h3" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" />
-              </svg>
+              <img className="brand-logo" src="/sparex-logo.jpeg" alt="" width="24" height="24" />
               NEXORA
             </div>
             <p>

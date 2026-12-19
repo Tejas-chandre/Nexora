@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 
 const SUGGESTIONS = [
-  'How do I list a spare part on Nexora?',
+  'How do I list a spare part on NEXORA?',
   'How does the nearby parts search work?',
   'What happens after I reserve a part?',
 ];
@@ -311,7 +311,7 @@ export default function ChatBot() {
   return (
     <>
       {open && (
-        <div className="chatbot-panel" role="dialog" aria-label="Nexora assistant">
+        <div className="chatbot-panel" role="dialog" aria-label="NEXORA assistant">
           <header className="chatbot-panel__header">
             <div className="chatbot-panel__title">
               <Bot size={18} aria-hidden="true" />

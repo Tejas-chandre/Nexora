@@ -28,6 +28,7 @@ async function notify(recipientOrgId, type, fields) {
       request_id: fields.requestId || null,
       offer_id: fields.offerId || null,
       reservation_id: fields.reservationId || null,
+      purchase_order_id: fields.purchaseOrderId || null,
       transaction_id: fields.transactionId || null,
       dedupe_key: dedupeKey,
     });

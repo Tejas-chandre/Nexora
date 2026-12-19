@@ -24,10 +24,7 @@ export default function Navbar({ isPublic }) {
     <nav className="nav" role="navigation" aria-label="Main">
       <div className="nav-inner">
         <Link to="/" className="nav-brand">
-          <svg width="26" height="26" viewBox="0 0 26 26" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <rect width="26" height="26" rx="5" fill="var(--accent-dim)" stroke="var(--accent-line)" strokeWidth="1"/>
-            <path d="M7 13h4m-2-4v8m8-4h-4m2-4v8" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round"/>
-          </svg>
+          <img className="brand-logo" src="/sparex-logo.jpeg" alt="" width="30" height="30" />
           NEXORA
         </Link>
 

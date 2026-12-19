@@ -10,12 +10,12 @@
  *   POST /api/auth/logout
  *   POST /api/auth/password/forgot  { email }
  *   POST /api/auth/password/reset   { token, password }
- *   POST /api/auth/onboarding       { orgName, city, area, address, lat?, lng? } → { ok, user }
+ *   POST /api/auth/onboarding       { city, state, pincode, locationSource, lat?, lng?, locationType? } → { ok, user }
  */
 
-import { http } from './api';
+import { http } from './api.js';
 
-export { ApiError } from './api';
+export { ApiError } from './api.js';
 
 export async function registerAccount(data) {
   return http.post('/api/auth/register', data);
@@ -56,4 +56,9 @@ export async function submitOnboarding(data) {
 
 export async function submitAddress(data) {
   return http.post('/api/auth/onboarding', data);
+}
+
+export async function reverseGeocodeLocation({ latitude, longitude }) {
+  const data = await http.post('/api/auth/location/reverse', { latitude, longitude });
+  return data.location;
 }

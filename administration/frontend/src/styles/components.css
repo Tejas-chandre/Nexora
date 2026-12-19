@@ -222,6 +222,15 @@
   margin-bottom: var(--spacing-xl);
 }
 
+.auth-logo {
+  display: block;
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 50%;
+  margin: 0 auto var(--spacing-md);
+}
+
 .auth-title {
   font-size: var(--font-size-2xl);
   font-weight: var(--font-weight-bold);
@@ -288,6 +297,15 @@
   align-items: center;
   gap: var(--spacing-sm);
   margin-bottom: var(--spacing-2xl);
+}
+
+.sidebar-logo {
+  display: block;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 50%;
 }
 
 .sidebar-title {

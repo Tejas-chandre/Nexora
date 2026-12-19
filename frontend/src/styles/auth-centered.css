@@ -33,10 +33,11 @@
   opacity: 0.8;
 }
 
-.auth-centered-brand svg {
+.auth-centered-brand img {
   width: 36px;
   height: 36px;
-  color: var(--color-accent);
+  object-fit: cover;
+  border-radius: 50%;
 }
 
 .auth-centered-main {

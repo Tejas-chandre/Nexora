@@ -6,13 +6,20 @@ const fs = require('fs');
 const Part = require('../models/Part');
 const User = require('../models/User');
 const Reservation = require('../models/Reservation');
+const PurchaseOrder = require('../models/PurchaseOrder');
 const SearchLog = require('../models/SearchLog');
 const { requireUser } = require('./auth');
-const { haversineKm, scorePart, freshnessOf } = require('../utils');
+const { scorePart, freshnessOf } = require('../utils');
 const { notify } = require('../services/notify');
-
-// Matches RESERVE_LOCK_MS in offers.js / requests.js: a direct booking holds the part for 2 hours.
-const RESERVE_LOCK_MS = 2 * 60 * 60 * 1000;
+const {
+  coordinatesFromPoint,
+  compareNearest,
+  distanceKmFromPoint,
+  geoPoint,
+  nextRadiusWithResults,
+  SEARCH_RADII_KM,
+  withoutExactCoordinates,
+} = require('../services/location');
 
 const UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -58,12 +65,17 @@ function safePhoto(req) {
   return `/uploads/${clean}`;
 }
 
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function publicPart(part, ownerName) {
   const plain = part.toJSON ? part.toJSON() : part;
+  const publicFields = withoutExactCoordinates(plain);
   const f = freshnessOf(plain);
   return {
-    ...plain,
-    id: plain._id != null ? String(plain._id) : undefined,
+    ...publicFields,
+    id: publicFields._id != null ? String(publicFields._id) : undefined,
     owner_name: ownerName || 'Unknown',
     freshness: f.label,
     photo: plain.photo || undefined,
@@ -77,16 +89,31 @@ router.post('/', requireUser, photoUpload, async (req, res) => {
   try {
     const b = req.body || {};
     if (!String(b.name || '').trim()) return res.status(400).json({ error: 'name required' });
+    if (b.qty_unknown != null && !['true', 'false', true, false].includes(b.qty_unknown)) {
+      return res.status(400).json({ error: 'qty_unknown must be true or false' });
+    }
     const qtyUnknown = b.qty_unknown === true || b.qty_unknown === 'true';
-    const qty = qtyUnknown ? null : Math.max(0, parseInt(b.qty, 10) || 0);
-    if (!qtyUnknown && qty === 0 && !b.qty) {
+    const qty = qtyUnknown ? null : Number(b.qty);
+    if (!qtyUnknown && (!Number.isInteger(qty) || qty < 1)) {
       return res.status(400).json({ error: 'qty must be at least 1 or mark qty_unknown' });
+    }
+    const rawPrice = b.price == null || b.price === '' ? null : Number(b.price);
+    if (rawPrice != null && (!Number.isFinite(rawPrice) || rawPrice < 0)) {
+      return res.status(400).json({ error: 'price must be a non-negative number' });
+    }
+    if (b.is_public != null && !['true', 'false', true, false].includes(b.is_public)) {
+      return res.status(400).json({ error: 'is_public must be true or false' });
     }
     const part = await Part.create({
       owner_id: user._id,
       name: String(b.name).trim().slice(0, 120),
       part_no: String(b.part_no || '').trim().toUpperCase().slice(0, 60),
       brand: String(b.brand || '').trim().slice(0, 60),
+      compatibility: String(b.compatibility || '').trim().slice(0, 240),
+      description: String(b.description || '').trim().slice(0, 1000),
+      category: String(b.category || '').trim().slice(0, 80),
+      price: rawPrice,
+      is_public: b.is_public == null ? true : b.is_public === true || b.is_public === 'true',
       qty,
       qty_unknown: qtyUnknown,
       call_to_confirm: qtyUnknown,
@@ -123,43 +150,149 @@ router.get('/', requireUser, async (req, res) => {
 router.get('/nearby', requireUser, async (req, res) => {
   const user = req.user;
   try {
-    const SearchLog = require('../models/SearchLog');
     const query = String(req.query.q || '').trim().slice(0, 120);
     const qBrand = String(req.query.brand || '').trim().slice(0, 60);
-    const radiusKm = Math.min(50, Number(req.query.radius_km) || 15);
+    const category = String(req.query.category || '').trim().slice(0, 80).toLowerCase();
+    const rawRadius = req.query.radius_km == null || req.query.radius_km === ''
+      ? 25
+      : Number(req.query.radius_km);
+    if (!SEARCH_RADII_KM.includes(rawRadius)) {
+      return res.status(400).json({ error: `radius_km must be one of ${SEARCH_RADII_KM.join(', ')}.` });
+    }
+    const radiusKm = rawRadius;
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const pageSize = Math.min(50, Math.max(1, parseInt(req.query.page_size, 10) || 12));
+    const sort = ['nearest', 'relevance', 'recent', 'price_asc', 'price_desc', 'name_asc'].includes(req.query.sort)
+      ? req.query.sort
+      : 'nearest';
+
+    let searchPoint = coordinatesFromPoint(user.profileLocation?.point);
+    if (!searchPoint && Number.isFinite(user.lat) && Number.isFinite(user.lng)) {
+      searchPoint = { latitude: user.lat, longitude: user.lng };
+    }
+    if (!searchPoint) {
+      return res.status(409).json({
+        error: 'Save your profile location before searching nearby parts.',
+        code: 'PROFILE_LOCATION_REQUIRED',
+      });
+    }
+    const buyerPoint = geoPoint(searchPoint.latitude, searchPoint.longitude);
     await SearchLog.create({ q: query, brand: qBrand, at: new Date() });
 
-    const candidates = await Part.find({ status: { $ne: 'unavailable' } }).lean();
-    // Discover must only surface inventory owned by real, valid accounts:
-    // drop orphaned parts (owner deleted) and parts of suspended accounts.
-    const candOwnerIds = [...new Set(candidates.map((p) => String(p.owner_id)))];
-    const validOwners = await User.find({ _id: { $in: candOwnerIds }, suspended: { $ne: true } }).lean();
-    const validOwnerIds = new Set(validOwners.map((u) => String(u._id)));
-    const results = candidates
-      .filter((p) => validOwnerIds.has(String(p.owner_id)))
-      .map((p) => {
-        let distanceKm = null;
-        if (user.lat != null && p.lat != null) {
-          distanceKm = Math.round(haversineKm(user.lat, user.lng, p.lat, p.lng) * 10) / 10;
-        }
-        const score = scorePart(p, query, qBrand, user.lat, user.lng, radiusKm);
-        return { part: p, score, distanceKm };
-      })
-      .filter((r) => r.score >= 35 || (user.role === 'admin' && r.score >= 0))
-      .filter((r) => (r.distanceKm == null ? true : r.distanceKm <= radiusKm * 1.5))
-      .sort((a, b) => b.score - a.score || (a.distanceKm ?? 999) - (b.distanceKm ?? 999))
-      .slice(0, 25);
+    const inventoryFilter = {
+      status: 'available',
+      is_public: { $ne: false },
+      owner_id: { $ne: user._id },
+      $or: [{ qty_unknown: true }, { qty: { $gt: 0 } }, { qty: null }],
+    };
+    if (query) {
+      const queryRegex = new RegExp(escapeRegex(query), 'i');
+      inventoryFilter.$and = [{
+        $or: ['name', 'part_no', 'category', 'compatibility', 'brand', 'description']
+          .map((field) => ({ [field]: queryRegex })),
+      }];
+    }
+    if (qBrand) inventoryFilter.brand = new RegExp(escapeRegex(qBrand), 'i');
+    if (category) inventoryFilter.category = new RegExp(`^${escapeRegex(category)}$`, 'i');
 
-    const ownerIds = [...new Set(results.map((r) => String(r.part.owner_id)))];
-    const owners = await User.find({ _id: { $in: ownerIds } }).lean();
-    const nameById = Object.fromEntries(owners.map((u) => [String(u._id), u.org_name]));
+    const candidates = await Part.find(inventoryFilter).lean();
+    const candidateOwnerIds = [...new Set(candidates.map((part) => String(part.owner_id)))];
+    const ownerFilter = { _id: { $in: candidateOwnerIds }, suspended: { $ne: true } };
+    const [nearbyOwners, legacyOwners] = candidateOwnerIds.length
+      ? await Promise.all([
+          User.find({
+            ...ownerFilter,
+            'businessLocation.point': {
+              $nearSphere: {
+                $geometry: buyerPoint,
+                $maxDistance: 100000,
+              },
+            },
+          }).select('_id org_name org_type city area state businessLocation').lean(),
+          User.find({
+            ...ownerFilter,
+            'businessLocation.point': { $exists: false },
+            lat: { $type: 'number' },
+            lng: { $type: 'number' },
+          }).select('_id org_name org_type city area state lat lng businessLocation').lean(),
+        ])
+      : [[], []];
+
+    const sellersById = new Map();
+    for (const seller of nearbyOwners) sellersById.set(String(seller._id), seller);
+    for (const seller of legacyOwners) sellersById.set(String(seller._id), seller);
+
+    const candidatesBySeller = new Map();
+    for (const part of candidates) {
+      const ownerId = String(part.owner_id);
+      if (!sellersById.has(ownerId)) continue;
+      const ownerParts = candidatesBySeller.get(ownerId) || [];
+      ownerParts.push(part);
+      candidatesBySeller.set(ownerId, ownerParts);
+    }
+
+    const ranked = [];
+    for (const [ownerId, parts] of candidatesBySeller) {
+      const seller = sellersById.get(ownerId);
+      const sellerPoint = seller.businessLocation?.point ||
+        (Number.isFinite(seller.lat) && Number.isFinite(seller.lng)
+          ? { type: 'Point', coordinates: [seller.lng, seller.lat] }
+          : null);
+      const exactDistance = distanceKmFromPoint(
+        searchPoint.latitude,
+        searchPoint.longitude,
+        sellerPoint
+      );
+      if (exactDistance == null || exactDistance > 100) continue;
+
+      for (const part of parts) {
+        const score = scorePart(part, query, qBrand, searchPoint.latitude, searchPoint.longitude, radiusKm);
+        ranked.push({ part, seller, score, exactDistance });
+      }
+    }
+
+    const categories = [...new Set(candidates
+      .filter((part) => sellersById.has(String(part.owner_id)))
+      .map((part) => String(part.category || '').trim())
+      .filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b));
+
+    const filtered = ranked.filter((result) => result.exactDistance <= radiusKm);
+    filtered.sort((a, b) => {
+      if (sort === 'nearest') return compareNearest(a, b);
+      if (sort === 'price_asc') return (a.part.price ?? Number.MAX_VALUE) - (b.part.price ?? Number.MAX_VALUE);
+      if (sort === 'price_desc') return (b.part.price ?? -1) - (a.part.price ?? -1);
+      if (sort === 'name_asc') return String(a.part.name).localeCompare(String(b.part.name));
+      if (sort === 'recent') return new Date(b.part.created_at) - new Date(a.part.created_at);
+      return b.score - a.score || a.exactDistance - b.exactDistance;
+    });
+
+    const total = filtered.length;
+    const results = filtered.slice((page - 1) * pageSize, page * pageSize);
 
     res.json({
       results: results.map((r) => ({
-        ...publicPart(r.part, nameById[String(r.part.owner_id)]),
+        ...publicPart(r.part, r.seller.org_name),
+        seller: r.seller
+          ? {
+              id: String(r.seller._id),
+              org_name: r.seller.org_name,
+              org_type: r.seller.org_type,
+              city: r.seller.businessLocation?.city || r.seller.city || '',
+              state: r.seller.businessLocation?.state || r.seller.state || '',
+            }
+          : null,
         score: r.score,
-        distance_km: r.distanceKm,
+        distance_km: Math.round(r.exactDistance * 10) / 10,
       })),
+      categories,
+      page,
+      page_size: pageSize,
+      total,
+      pages: Math.ceil(total / pageSize),
+      expand_radius_km: nextRadiusWithResults(ranked.map((result) => ({
+        distanceKm: result.exactDistance,
+      })), radiusKm),
       logged: true,
     });
   } catch (err) {
@@ -173,6 +306,10 @@ router.get('/:id', requireUser, async (req, res) => {
   try {
     const part = await Part.findById(req.params.id).lean();
     if (!part) return res.status(404).json({ error: 'Part not found' });
+    const ownerAccess = String(part.owner_id) === String(user._id) || user.role === 'admin';
+    if (!ownerAccess && (part.is_public === false || part.status !== 'available')) {
+      return res.status(404).json({ error: 'Part not found' });
+    }
     const owner = await User.findById(part.owner_id).lean();
     res.json({
       part: {
@@ -186,8 +323,7 @@ router.get('/:id', requireUser, async (req, res) => {
   }
 });
 
-// POST /api/parts/:id/book — direct reservation of a listed part (no request needed).
-// Mirrors the atomic claim/rollback pattern of offers.js POST /:id/reserve.
+// POST /api/parts/:id/book — create a seller-approval reservation request.
 router.post('/:id/book', requireUser, async (req, res) => {
   try {
     const user = req.user;
@@ -196,10 +332,11 @@ router.post('/:id/book', requireUser, async (req, res) => {
     if (String(part.owner_id) === String(user._id)) {
       return res.status(403).json({ error: 'You cannot book your own inventory' });
     }
+    if (part.is_public === false) return res.status(404).json({ error: 'Part not found' });
     if (part.status !== 'available') return res.status(409).json({ error: 'Part is not available for booking' });
 
-    const n = Math.trunc(Number(req.body.qty));
-    if (!Number.isFinite(n) || n < 1) return res.status(400).json({ error: 'Quantity must be a whole number greater than 0' });
+    const n = Number(req.body.qty);
+    if (!Number.isInteger(n) || n < 1) return res.status(400).json({ error: 'Quantity must be a whole number greater than 0' });
     const trackedQty = !part.qty_unknown && part.qty != null;
     if (trackedQty && part.qty < n) {
       return res.status(409).json({ error: 'Not enough available stock', requested_qty: n, available_qty: part.qty });
@@ -225,79 +362,47 @@ router.post('/:id/book', requireUser, async (req, res) => {
       part_id: part._id,
       buyer_org_id: user._id,
       offer_id: null,
-      status: 'active',
+      status: { $in: ['pending', 'active'] },
     }).lean();
     if (dup) return res.status(409).json({ error: 'You already have an active booking for this part' });
 
     const now = new Date();
-    let claimed;
-    if (!trackedQty) {
-      claimed = await Part.findOneAndUpdate(
-        { _id: part._id, status: 'available' },
-        { $set: { status: 'reserved' } },
-        { new: true }
-      );
-    } else {
-      claimed = await Part.findOneAndUpdate(
-        { _id: part._id, status: 'available', qty: { $gte: n } },
-        { $inc: { qty: -n } },
-        { new: true }
-      );
-      if (claimed && claimed.qty <= 0) {
-        await Part.updateOne({ _id: part._id, qty: { $lte: 0 }, status: 'available' }, { $set: { status: 'reserved' } });
-        claimed.status = 'reserved';
-      }
-    }
-    if (!claimed) {
-      return res.status(409).json({ error: 'Stock was just claimed or is insufficient' });
-    }
-
     let reservation;
     try {
       reservation = await Reservation.create({
         request_id: null,
         part_id: part._id,
         holder_org_id: part.owner_id,
-        code: crypto.randomBytes(3).toString('hex').toUpperCase(),
-        status: 'active',
+        code: '',
+        status: 'pending',
         buyer_org_id: user._id,
         supplier_org_id: part.owner_id,
         offer_id: null,
+        active_key: `${part._id}:${user._id}`,
         reserved_qty: n,
-        agreed_price: agreedPrice,
+        agreed_price: agreedPrice == null ? part.price : agreedPrice,
         delivery_mode: deliveryMode,
         delivery_location: deliveryMode === 'delivery' ? deliveryLocation : '',
         notes,
         created_at: now,
         updated_at: now,
-        expires_at: new Date(now.getTime() + RESERVE_LOCK_MS),
+        expires_at: new Date(now.getTime() + 48 * 60 * 60 * 1000),
       });
     } catch (createErr) {
-      if (!trackedQty) {
-        await Part.updateOne({ _id: part._id, status: 'reserved' }, { $set: { status: 'available' } });
-      } else {
-        await Part.updateOne({ _id: part._id }, { $inc: { qty: n } });
-        await Part.updateOne({ _id: part._id, status: 'reserved', qty: { $gt: 0 } }, { $set: { status: 'available' } });
+      if (createErr.code === 11000) {
+        return res.status(409).json({ error: 'You already have an active booking for this part' });
       }
       throw createErr;
     }
 
     const owner = await User.findById(part.owner_id).lean();
-    const supplierName = owner ? owner.org_name : 'the supplier';
     const partLabel = `${part.name}${part.part_no ? ` (${part.part_no})` : ''}`;
     await notify(part.owner_id, 'reservation_created', {
       actorOrgId: user._id,
-      title: `New booking for ${part.name}`.slice(0, 140),
-      message: `${user.org_name || 'A buyer'} reserved ${partLabel} × ${n}${agreedPrice != null ? ` at ₹${agreedPrice}/unit` : ''}. Code ${reservation.code}`.slice(0, 500),
+      title: `Reservation request for ${part.name}`.slice(0, 140),
+      message: `${user.org_name || 'A buyer'} requested ${partLabel} × ${n}${reservation.agreed_price != null ? ` at ₹${reservation.agreed_price}/unit` : ''}. Approve or reject it in Reservations.`.slice(0, 500),
       reservationId: reservation._id,
       dedupeKey: `reservation-created:${reservation._id}:supplier`,
-    });
-    await notify(user._id, 'reservation_created', {
-      actorOrgId: part.owner_id,
-      title: `Booking confirmed for ${part.name}`.slice(0, 140),
-      message: `${partLabel} × ${n} held at ${supplierName} — ${deliveryMode === 'delivery' ? 'delivery' : 'pickup'}. Code ${reservation.code}`.slice(0, 500),
-      reservationId: reservation._id,
-      dedupeKey: `reservation-created:${reservation._id}:buyer`,
     });
 
     const publicParty = (u) =>
@@ -309,14 +414,16 @@ router.post('/:id/book', requireUser, async (req, res) => {
         area: u.area,
         phone: u.contact_phone || u.phone,
       } : null;
+    const publicReservation = reservation.toJSON();
+    delete publicReservation.active_key;
     res.status(201).json({
       ok: true,
       reservation: {
-        ...reservation.toJSON(),
+        ...publicReservation,
         supplier: publicParty(owner),
         buyer: publicParty(user),
       },
-      expires_in_minutes: 120,
+      expires_in_hours: 48,
     });
   } catch (err) {
     console.error('[parts/book]', err);
@@ -353,13 +460,58 @@ router.patch('/:id', requireUser, photoUpload, async (req, res) => {
       return res.status(403).json({ error: 'Not your listing' });
     }
     const b = req.body || {};
+    if (b.qty != null && b.qty !== '' && (!Number.isInteger(Number(b.qty)) || Number(b.qty) < 0)) {
+      return res.status(400).json({ error: 'qty must be a non-negative whole number' });
+    }
+    if (b.qty_unknown != null && !['true', 'false', true, false].includes(b.qty_unknown)) {
+      return res.status(400).json({ error: 'qty_unknown must be true or false' });
+    }
+    const nextQtyUnknown = b.qty_unknown == null
+      ? part.qty_unknown
+      : b.qty_unknown === true || b.qty_unknown === 'true';
+    if (!nextQtyUnknown && (part.qty_unknown || part.qty == null) && (b.qty == null || b.qty === '')) {
+      return res.status(400).json({ error: 'Set a quantity before marking stock as known' });
+    }
+    const quantityChanged =
+      (b.qty != null && b.qty !== '' && Number(b.qty) !== part.qty) ||
+      nextQtyUnknown !== part.qty_unknown;
+    if (quantityChanged) {
+      const [activeReservation, confirmedOrder] = await Promise.all([
+        Reservation.findOne({ part_id: part._id, status: 'active' }).lean(),
+        PurchaseOrder.findOne({ part_id: part._id, status: 'confirmed' }).lean(),
+      ]);
+      if (activeReservation || confirmedOrder) {
+        return res.status(409).json({ error: 'Quantity cannot be changed while approved reservations or orders are active.' });
+      }
+    }
+
     if (b.name != null) part.name = String(b.name).trim().slice(0, 120);
     if (b.part_no != null) part.part_no = String(b.part_no).trim().toUpperCase().slice(0, 60);
     if (b.brand != null) part.brand = String(b.brand).trim().slice(0, 60);
-    if (b.qty != null && b.qty !== '') part.qty = Math.max(0, parseInt(b.qty, 10) || 0);
+    if (b.compatibility != null) part.compatibility = String(b.compatibility).trim().slice(0, 240);
+    if (b.description != null) part.description = String(b.description).trim().slice(0, 1000);
+    if (b.category != null) part.category = String(b.category).trim().slice(0, 80);
+    if (b.qty != null && b.qty !== '') {
+      const quantity = Number(b.qty);
+      part.qty = quantity;
+    }
     if (b.qty_unknown != null) {
       part.qty_unknown = b.qty_unknown === true || b.qty_unknown === 'true';
       part.call_to_confirm = part.qty_unknown;
+      if (part.qty_unknown) part.qty = null;
+    }
+    if (b.price != null) {
+      const price = b.price === '' ? null : Number(b.price);
+      if (price != null && (!Number.isFinite(price) || price < 0)) {
+        return res.status(400).json({ error: 'price must be a non-negative number' });
+      }
+      part.price = price;
+    }
+    if (b.is_public != null) {
+      if (!['true', 'false', true, false].includes(b.is_public)) {
+        return res.status(400).json({ error: 'is_public must be true or false' });
+      }
+      part.is_public = b.is_public === true || b.is_public === 'true';
     }
     if (b.condition != null && ['new', 'used_good', 'used_fair', 'reconditioned'].includes(b.condition)) {
       part.condition = b.condition;
@@ -367,6 +519,7 @@ router.patch('/:id', requireUser, photoUpload, async (req, res) => {
     if (b.status != null && ['available', 'reserved', 'unavailable'].includes(b.status)) {
       part.status = b.status;
     }
+    if (!part.qty_unknown && part.qty === 0) part.status = 'unavailable';
     if (req.file) {
       const prev = part.photo;
       part.photo = `/uploads/${req.file.filename}`;
@@ -406,9 +559,13 @@ router.delete('/:id', requireUser, async (req, res) => {
     if (!part || String(part.owner_id) !== String(user._id)) {
       return res.status(403).json({ error: 'Not your listing' });
     }
-    const Reservation = require('../models/Reservation');
-    const active = await Reservation.findOne({ part_id: part._id, status: 'active' }).lean();
-    if (active) return res.status(409).json({ error: 'This part has an active reservation. Cancel it before deleting.' });
+    const [activeReservation, activeOrder] = await Promise.all([
+      Reservation.findOne({ part_id: part._id, status: { $in: ['pending', 'active'] } }).lean(),
+      PurchaseOrder.findOne({ part_id: part._id, status: { $in: ['pending', 'confirmed'] } }).lean(),
+    ]);
+    if (activeReservation || activeOrder) {
+      return res.status(409).json({ error: 'This listing has a pending or approved marketplace request. Resolve it before deleting.' });
+    }
     await part.deleteOne();
     if (part.photo) {
       try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(part.photo))); } catch { /* file already gone */ }
