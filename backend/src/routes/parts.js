@@ -1,8 +1,6 @@
 const express = require('express');
-const multer = require('multer');
-const crypto = require('crypto');
 const path = require('path');
-const fs = require('fs');
+const { photoUpload, uploadPhoto } = require('../middleware/photoUpload');
 const Part = require('../models/Part');
 const User = require('../models/User');
 const Reservation = require('../models/Reservation');
@@ -21,41 +19,8 @@ const {
   withoutExactCoordinates,
 } = require('../services/location');
 
-const UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads');
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => cb(null, UPLOAD_DIR),
-    filename: (req, file, cb) => {
-      const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
-      cb(null, `part_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${ext}`);
-    },
-  }),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
-  fileFilter: (req, file, cb) => {
-    if (!IMAGE_TYPES.includes(file.mimetype)) {
-      const e = new Error('Photo must be a JPG, PNG, WEBP or GIF image.');
-      e.status = 400;
-      return cb(e);
-    }
-    cb(null, true);
-  },
-});
 
-function photoUpload(req, res, next) {
-  upload.single('photo')(req, res, (err) => {
-    if (!err) return next();
-    if (err.code === 'LIMIT_FILE_SIZE') {
-      const e = new Error('Photo is too large. Maximum size is 5MB.');
-      e.status = 400;
-      return next(e);
-    }
-    if (!err.status) err.status = 400;
-    next(err);
-  });
-}
 
 function safePhoto(req) {
   const p = req.body.photo;
@@ -118,7 +83,7 @@ router.post('/', requireUser, photoUpload, async (req, res) => {
       qty_unknown: qtyUnknown,
       call_to_confirm: qtyUnknown,
       condition: ['new', 'used_good', 'used_fair', 'reconditioned'].includes(b.condition) ? b.condition : 'used_good',
-      photo: req.file ? `/uploads/${req.file.filename}` : safePhoto(req),
+      photo: req.file ? await uploadPhoto(req.file, 'nexora/parts') : safePhoto(req),
       lat: user.lat,
       lng: user.lng,
       last_verified_at: new Date(),
@@ -521,17 +486,10 @@ router.patch('/:id', requireUser, photoUpload, async (req, res) => {
     }
     if (!part.qty_unknown && part.qty === 0) part.status = 'unavailable';
     if (req.file) {
-      const prev = part.photo;
-      part.photo = `/uploads/${req.file.filename}`;
-      if (prev && prev !== part.photo) {
-        try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(prev))); } catch { /* file already gone */ }
-      }
-    } else if (b.photo !== undefined) {
+  part.photo = await uploadPhoto(req.file, 'nexora/parts');
+} else if (b.photo !== undefined) {
       if (b.photo === '' || b.photo === null || b.photo === 'remove') {
-        if (part.photo) {
-          try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(part.photo))); } catch { /* file already gone */ }
-          part.set('photo', undefined, { strict: false });
-        }
+        part.set('photo', undefined, { strict: false });
       } else {
         const safe = safePhoto(req);
         if (safe !== null && safe !== part.photo) {

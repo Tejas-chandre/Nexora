@@ -87,14 +87,35 @@ async function loadPartOwners(parts) {
   return Object.fromEntries(docs.map((u) => [String(u._id), u]));
 }
 
+
 async function loadRequests(reservations) {
-  const ids = [...new Set(reservations.map((r) => String(r.request_id)).filter(Boolean))];
+  const ids = [
+    ...new Set(
+      reservations
+        .map((r) => r.request_id)
+        .filter((id) =>
+          id &&
+          id !== 'null' &&
+          id !== 'undefined' &&
+          mongoose.isValidObjectId(id)
+        )
+        .map((id) => String(id))
+    ),
+  ];
+
   if (!ids.length) return {};
+
   const docs = await Request.find({ _id: { $in: ids } })
-    .select('org_id name part_no brand quantity urgency specifications condition_preference description photo city area deadline_hours status created_at')
+    .select(
+      'org_id name part_no brand quantity urgency specifications condition_preference description photo city area deadline_hours status created_at'
+    )
     .lean();
-  return Object.fromEntries(docs.map((d) => [String(d._id), d]));
+
+  return Object.fromEntries(
+    docs.map((d) => [String(d._id), d])
+  );
 }
+
 
 async function loadOffers(reservations) {
   const ids = [...new Set(reservations.map((r) => r.offer_id && String(r.offer_id)).filter(Boolean))];
@@ -105,8 +126,11 @@ async function loadOffers(reservations) {
 
 // GET /api/reservations/mine — reservations where this org is the buyer or supplier.
 router.get('/mine', requireUser, async (req, res) => {
-  try {
-    const user = req.user._id;
+  try {const user = req.user._id;
+console.log('[reservations/mine] user:', user);
+console.log('[reservations/mine] user type:', typeof user);
+console.log('[reservations/mine] status:', req.query.status);
+    
     const statusFilter = req.query.status;
     const filter = { $or: [{ buyer_org_id: user }, { supplier_org_id: user }] };
     if (statusFilter) filter.status = statusFilter;

@@ -1,7 +1,7 @@
 const express = require('express');
-const multer = require('multer');
 const path = require('path');
 const crypto = require('crypto');
+const { photoUpload, uploadPhoto } = require('../middleware/photoUpload');
 const Offer = require('../models/Offer');
 const Request = require('../models/Request');
 const Part = require('../models/Part');
@@ -22,35 +22,7 @@ const NEGOTIABLE_BY_REQUESTER = ['pending', 'countered'];
 const WITHDRAWABLE_STATUSES = ['pending', 'negotiating', 'countered'];
 const REJECTABLE_STATUSES = ['pending', 'negotiating', 'countered'];
 
-const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => cb(null, path.join(__dirname, '..', '..', 'uploads')),
-    filename: (req, file, cb) => cb(null, `offer_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.jpg`),
-  }),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
-  fileFilter: (req, file, cb) => {
-    if (!IMAGE_TYPES.includes(file.mimetype)) {
-      const e = new Error('Photo must be a JPG, PNG, WEBP or GIF image.');
-      e.status = 400;
-      return cb(e);
-    }
-    cb(null, true);
-  },
-});
 
-function photoUpload(req, res, next) {
-  upload.single('photo')(req, res, (err) => {
-    if (!err) return next();
-    if (err.code === 'LIMIT_FILE_SIZE') {
-      const e = new Error('Photo is too large. Maximum size is 5MB.');
-      e.status = 400;
-      return next(e);
-    }
-    if (!err.status) err.status = 400;
-    next(err);
-  });
-}
 
 function publicUser(u) {
   if (!u) return null;
@@ -338,8 +310,9 @@ router.post('/', requireUser, photoUpload, async (req, res) => {
       est_delivery_days: estDeliveryDays,
       availability,
       description,
-      photo: req.file ? `/uploads/${req.file.filename}` : (safePhoto(req) || part.photo || null),
-      original_quote: {
+      photo: req.file
+  ? await uploadPhoto(req.file, 'nexora/offers')
+  : (safePhoto(req) || part.photo || null), original_quote: {
         quantity,
         unit_price: unitPrice,
         delivery_mode: deliveryMode,

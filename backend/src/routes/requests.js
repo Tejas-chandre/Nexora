@@ -1,7 +1,6 @@
 const express = require('express');
-const multer = require('multer');
 const crypto = require('crypto');
-const path = require('path');
+const { photoUpload, uploadPhoto } = require('../middleware/photoUpload');
 const Request = require('../models/Request');
 const Offer = require('../models/Offer');
 const Reservation = require('../models/Reservation');
@@ -51,38 +50,11 @@ async function broadcastNewRequest(r) {
 }
 
 const router = express.Router();
-const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => cb(null, path.join(__dirname, '..', '..', 'uploads')),
-    filename: (req, file, cb) => cb(null, `req_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.jpg`),
-  }),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
-  fileFilter: (req, file, cb) => {
-    if (!IMAGE_TYPES.includes(file.mimetype)) {
-      const e = new Error('Photo must be a JPG, PNG, WEBP or GIF image.');
-      e.status = 400;
-      return cb(e);
-    }
-    cb(null, true);
-  },
-});
 
 // Run the single-file multer upload and surface validation/size problems as
 // client (4xx) errors instead of an opaque 500. Multer throws in this
 // middleware, before the route's try/catch, so tag the error status here.
-function photoUpload(req, res, next) {
-  upload.single('photo')(req, res, (err) => {
-    if (!err) return next();
-    if (err.code === 'LIMIT_FILE_SIZE') {
-      const e = new Error('Photo is too large. Maximum size is 5MB.');
-      e.status = 400;
-      return next(e);
-    }
-    if (!err.status) err.status = 400;
-    next(err);
-  });
-}
+
 
 const RESERVE_LOCK_MS = 2 * 60 * 60 * 1000;
 
@@ -216,7 +188,9 @@ router.post('/', requireUser, photoUpload, async (req, res) => {
 
     const r = await Request.create({
       org_id: req.user._id,
-      photo: req.file ? `/uploads/${req.file.filename}` : null,
+      photo: req.file
+  ? await uploadPhoto(req.file, 'nexora/requests')
+  : null,
       name: String(b.name).trim().slice(0, 120),
       part_no: String(b.part_no || '').trim().toUpperCase().slice(0, 60),
       brand: String(b.brand || '').trim().slice(0, 60),
