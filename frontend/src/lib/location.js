@@ -50,6 +50,14 @@ export function getBrowserCoordinates() {
 
 export async function getBrowserLocation() {
   const coordinates = await getBrowserCoordinates();
-  const location = await reverseGeocodeLocation(coordinates);
-  return { coordinates, location };
+  try {
+    const location = await reverseGeocodeLocation(coordinates);
+    return { coordinates, location };
+  } catch (error) {
+    return {
+      coordinates,
+      location: null,
+      reverseGeocodeError: error?.message || 'The address could not be looked up.',
+    };
+  }
 }

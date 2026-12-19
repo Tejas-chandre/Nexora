@@ -11,7 +11,7 @@
 
 export const TOKEN_STORAGE_KEY = 'ispp.token';
 const USER_KEY = 'ispp.user';
-const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const API_BASE_URL = (import.meta.env?.VITE_API_URL || '').replace(/\/+$/, '');
 
 function getApiUrl(path) {
   if (/^https?:\/\//i.test(path)) return path;

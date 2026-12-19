@@ -102,6 +102,15 @@ function publicUser(u) {
   };
 }
 
+function authenticatedUser(u) {
+  const user = publicUser(u);
+  if (user.profileLocation && u.profileLocation.point?.coordinates) {
+    user.profileLocation.latitude = u.profileLocation.point.coordinates[1];
+    user.profileLocation.longitude = u.profileLocation.point.coordinates[0];
+  }
+  return user;
+}
+
 function requireUser(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
@@ -241,7 +250,7 @@ router.post('/verify/confirm', async (req, res) => {
     user.email_verified = true;
     await user.save();
 
-    res.json({ token: signToken(user), user: publicUser(user) });
+    res.json({ token: signToken(user), user: authenticatedUser(user) });
   } catch (err) {
     console.error('[auth/verify/confirm]', err);
     res.status(500).json({ error: 'Verification failed. Try again.' });
@@ -278,11 +287,11 @@ router.post('/login', async (req, res) => {
 
     if (user.role !== 'admin') {
       if (!user.onboarded) {
-        return res.json({ token: signToken(user), user: publicUser(user), next: 'onboarding' });
+        return res.json({ token: signToken(user), user: authenticatedUser(user), next: 'onboarding' });
       }
     }
 
-    res.json({ token: signToken(user), user: publicUser(user) });
+    res.json({ token: signToken(user), user: authenticatedUser(user) });
   } catch (err) {
     console.error('[auth/login]', err);
     res.status(500).json({ error: 'Sign in failed. Try again.' });
@@ -290,7 +299,7 @@ router.post('/login', async (req, res) => {
 });
 
 router.get('/me', requireUser, (req, res) => {
-  res.json({ user: publicUser(req.user) });
+  res.json({ user: authenticatedUser(req.user) });
 });
 
 router.post('/logout', (req, res) => {
@@ -388,12 +397,13 @@ router.post('/onboarding', requireUser, async (req, res) => {
     const cityValue = String(city || '').trim();
     const stateValue = String(state || '').trim();
     const pincodeValue = String(pincode || '').trim();
+    const hasValidPincode = /^[1-9]\d{5}$/.test(pincodeValue);
     if (
-      !cityValue ||
       cityValue.length > 100 ||
-      !stateValue ||
       stateValue.length > 100 ||
-      !/^[1-9]\d{5}$/.test(pincodeValue)
+      (pincodeValue && !hasValidPincode) ||
+      (locationSource === 'manual' &&
+        (!cityValue || !stateValue || !hasValidPincode))
     ) {
       return res.status(400).json({ error: 'Enter a city, state, and valid 6-digit PIN code.' });
     }
@@ -453,7 +463,7 @@ router.post('/onboarding', requireUser, async (req, res) => {
     }
     u.onboarded = true;
     await u.save();
-    res.json({ ok: true, user: publicUser(u) });
+    res.json({ ok: true, user: authenticatedUser(u) });
   } catch (err) {
     console.error('[auth/onboarding]', err);
     const status = err instanceof LocationError ? err.status : 500;
@@ -463,4 +473,4 @@ router.post('/onboarding', requireUser, async (req, res) => {
   }
 });
 
-module.exports = { router, requireUser, requireAdmin, publicUser };
+module.exports = { router, requireUser, requireAdmin, publicUser, authenticatedUser };

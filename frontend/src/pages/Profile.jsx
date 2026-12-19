@@ -108,7 +108,12 @@ export default function Profile() {
     setMessage(EMPTY_STATUS);
     setLoading(true);
     try {
-      const { coordinates: nextCoordinates, location } = await getBrowserLocation();
+      const {
+        coordinates: nextCoordinates,
+        location: detectedLocation,
+        reverseGeocodeError,
+      } = await getBrowserLocation();
+      const location = detectedLocation || {};
       const missing = [
         !location.city && 'city',
         !location.state && 'state',
@@ -118,36 +123,41 @@ export default function Profile() {
       if (isProfile) {
         setProfileCoordinates(nextCoordinates);
         setProfileLocationSource('gps');
-        setProfileLocationForm({
-          city: location.city,
-          state: location.state,
-          pincode: location.pincode,
-          address: location.address,
-          locality: location.locality,
-          district: location.district,
-        });
+        setProfileLocationForm((current) => ({
+          city: location.city || current.city,
+          state: location.state || current.state,
+          pincode: location.pincode || current.pincode,
+          address: location.displayName || location.address || current.address,
+          locality: location.locality || current.locality,
+          district: location.district || current.district,
+        }));
       } else {
         setCoordinates(nextCoordinates);
         setLocationSource('gps');
         setAddressForm((current) => ({
           ...EMPTY_BUSINESS_LOCATION,
           ...current,
-          unit_number: location.unitNumber,
-          address: location.address,
-          locality: location.locality,
-          area: location.locality,
-          city: location.city,
-          district: location.district,
-          state: location.state,
-          pincode: location.pincode,
+          unit_number: location.unitNumber || current.unit_number,
+          address: location.displayName || location.address || current.address,
+          locality: location.locality || current.locality,
+          area: location.locality || current.area,
+          city: location.city || current.city,
+          district: location.district || current.district,
+          state: location.state || current.state,
+          pincode: location.pincode || current.pincode,
           country: location.country || current.country || 'India',
         }));
       }
 
-      setMessage(missing.length
+      setMessage(reverseGeocodeError
         ? {
             kind: 'warn',
-            text: `Location found, but the address lookup did not include ${missing.join(', ')}. Fill in the missing fields before saving.`,
+            text: `GPS captured, but the address lookup failed. ${reverseGeocodeError} Enter city, state, and PIN code if available; GPS can still be saved.`,
+          }
+        : missing.length
+        ? {
+            kind: 'warn',
+            text: `Location found, but the address lookup did not include ${missing.join(', ')}. Enter the missing details if available; GPS can still be saved.`,
           }
         : {
             kind: 'ok',
@@ -162,8 +172,10 @@ export default function Profile() {
 
   function changeProfileLocation(next) {
     setProfileLocationForm(next);
-    setProfileLocationSource('manual');
-    setProfileCoordinates(null);
+    if (profileLocationSource !== 'gps' || !profileCoordinates) {
+      setProfileLocationSource('manual');
+      setProfileCoordinates(null);
+    }
     setProfileLocationMessage(EMPTY_STATUS);
   }
 
@@ -175,7 +187,11 @@ export default function Profile() {
   }
 
   async function saveProfileLocation() {
-    if (!validManualLocation(profileLocationForm)) {
+    const gpsLocationValid =
+      profileLocationSource === 'gps' &&
+      Boolean(profileCoordinates) &&
+      (!profileLocationForm.pincode.trim() || /^[1-9]\d{5}$/.test(profileLocationForm.pincode.trim()));
+    if (!gpsLocationValid && !validManualLocation(profileLocationForm)) {
       setProfileLocationError('Enter a city, state, and valid 6-digit PIN code.');
       return;
     }
@@ -289,11 +305,29 @@ export default function Profile() {
 
             <LocationCard
               title="Saved search location"
-              summary={[
-                user?.profileLocation?.city || user?.city,
-                user?.profileLocation?.state || user?.state,
-                user?.profileLocation?.pincode || user?.pincode,
-              ].filter(Boolean).join(', ') || 'Not set'}
+              summary={(
+                <div>
+                  <div>
+                    {[
+                      user?.profileLocation?.city || user?.city,
+                      user?.profileLocation?.state || user?.state,
+                      user?.profileLocation?.pincode || user?.pincode,
+                    ].filter(Boolean).join(', ') || 'Not set'}
+                  </div>
+                  {user?.profileLocation?.address && (
+                    <p className="small muted">{user.profileLocation.address}</p>
+                  )}
+                  {user?.profileLocation?.source === 'gps' && (
+                    <p className="small muted">
+                      GPS location saved
+                      {Number.isFinite(user.profileLocation.latitude) &&
+                      Number.isFinite(user.profileLocation.longitude)
+                        ? ` (${user.profileLocation.latitude}, ${user.profileLocation.longitude})`
+                        : ''}
+                    </p>
+                  )}
+                </div>
+              )}
               editing={editingProfileLocation}
               onEdit={() => {
                 setProfileLocationForm(profileLocationFromUser(user));
@@ -317,6 +351,7 @@ export default function Profile() {
                   onChange={changeProfileLocation}
                   onUseGps={() => captureLocation('profile')}
                   gpsLoading={profileGpsLoading}
+                  allowGpsOnly={profileLocationSource === 'gps' && Boolean(profileCoordinates)}
                   status={profileLocationMessage}
                 />
               )}
@@ -454,7 +489,7 @@ function LocationCard({
   );
 }
 
-function LocationForm({ type, form, onChange, onUseGps, gpsLoading, status }) {
+function LocationForm({ type, form, onChange, onUseGps, gpsLoading, status, allowGpsOnly = false }) {
   const isProfile = type === 'profile';
   const fields = isProfile
     ? [
@@ -498,21 +533,24 @@ function LocationForm({ type, form, onChange, onUseGps, gpsLoading, status }) {
         </div>
       )}
       <div className="profile-location-fields">
-        {fields.map(({ name, label, required, inputMode, maxLength, type: inputType }) => (
-          <label className="profile-location-field" key={name}>
-            <span>{label}{required && <span className="req"> *</span>}</span>
-            <input
-              className="input profile-location-input"
-              type={inputType || 'text'}
-              inputMode={inputMode}
-              maxLength={maxLength}
-              autoComplete={name === 'pincode' ? 'postal-code' : undefined}
-              value={form[name] || ''}
-              onChange={(event) => onChange({ ...form, [name]: event.target.value })}
-              required={required}
-            />
-          </label>
-        ))}
+        {fields.map(({ name, label, required, inputMode, maxLength, type: inputType }) => {
+          const fieldRequired = required && !(isProfile && allowGpsOnly);
+          return (
+            <label className="profile-location-field" key={name}>
+              <span>{label}{fieldRequired && <span className="req"> *</span>}</span>
+              <input
+                className="input profile-location-input"
+                type={inputType || 'text'}
+                inputMode={inputMode}
+                maxLength={maxLength}
+                autoComplete={name === 'pincode' ? 'postal-code' : undefined}
+                value={form[name] || ''}
+                onChange={(event) => onChange({ ...form, [name]: event.target.value })}
+                required={fieldRequired}
+              />
+            </label>
+          );
+        })}
       </div>
       <p className="profile-location-hint">
         GPS is requested only when you press the button. Manual addresses are checked with OpenStreetMap Nominatim.

@@ -10,7 +10,7 @@ import Field from '../components/ui/Field.jsx';
 import Alert from '../components/ui/Alert.jsx';
 import { submitOnboarding } from '../services/authApi';
 import { useAuth } from '../context/AuthContext';
-import { getBrowserCoordinates } from '../lib/location';
+import { getBrowserLocation } from '../lib/location';
 
 export default function Onboarding() {
   const { user, refreshUser } = useAuth();
@@ -33,7 +33,7 @@ export default function Onboarding() {
 
   const set = (key) => (event) => {
     setForm((current) => ({ ...current, [key]: event.target.value }));
-    if (['city', 'state', 'pincode'].includes(key)) {
+    if (['city', 'state', 'pincode'].includes(key) && locationSource !== 'gps') {
       setLocationSource('manual');
       setCoordinates(null);
     }
@@ -42,10 +42,36 @@ export default function Onboarding() {
   async function useGps() {
     setLocationMessage('');
     try {
-      const currentCoordinates = await getBrowserCoordinates();
+      const { coordinates: currentCoordinates, location, reverseGeocodeError } = await getBrowserLocation();
+      const detectedLocation = location || {};
       setCoordinates(currentCoordinates);
       setLocationSource('gps');
-      setLocationMessage('GPS location captured. Your coordinates are saved privately to your profile.');
+      setForm((current) => ({
+        ...current,
+        city: detectedLocation.city || current.city,
+        state: detectedLocation.state || current.state,
+        pincode: detectedLocation.pincode || current.pincode,
+        area: detectedLocation.locality || current.area,
+        address: detectedLocation.displayName || detectedLocation.address || current.address,
+      }));
+      const missing = [
+        !detectedLocation.city && 'city',
+        !detectedLocation.state && 'state',
+        !/^[1-9]\d{5}$/.test(detectedLocation.pincode || '') && 'PIN code',
+      ].filter(Boolean);
+      if (reverseGeocodeError) {
+        setLocationMessage(
+          `GPS captured (${currentCoordinates.latitude}, ${currentCoordinates.longitude}), but the address lookup failed. ${reverseGeocodeError} Enter city, state, and PIN code if available; registration can continue with GPS.`
+        );
+      } else if (missing.length) {
+        setLocationMessage(
+          `GPS captured (${currentCoordinates.latitude}, ${currentCoordinates.longitude}). The address lookup did not include ${missing.join(', ')}; enter them manually if available. Registration can continue with GPS.`
+        );
+      } else {
+        setLocationMessage(
+          `GPS location and address detected (${currentCoordinates.latitude}, ${currentCoordinates.longitude}). Your exact coordinates are saved privately to your profile.`
+        );
+      }
     } catch (error) {
       setLocationSource('manual');
       setCoordinates(null);
@@ -53,11 +79,15 @@ export default function Onboarding() {
     }
   }
 
-  const locationValid =
+  const manualLocationValid =
     form.city.trim() &&
     form.state.trim() &&
-    /^[1-9]\d{5}$/.test(form.pincode.trim()) &&
-    (locationSource !== 'gps' || Boolean(coordinates));
+    /^[1-9]\d{5}$/.test(form.pincode.trim());
+  const gpsLocationValid =
+    locationSource === 'gps' &&
+    Boolean(coordinates) &&
+    (!form.pincode.trim() || /^[1-9]\d{5}$/.test(form.pincode.trim()));
+  const locationValid = manualLocationValid || gpsLocationValid;
 
   async function submit(event) {
     event.preventDefault();
@@ -116,16 +146,16 @@ export default function Onboarding() {
           </a>.
         </p>
         <div className="form-grid mt-2">
-          <Field label="City" id="ob-city" required>
-            <input id="ob-city" className="input" value={form.city} onChange={set('city')} required />
+          <Field label="City" id="ob-city" required={!gpsLocationValid}>
+            <input id="ob-city" className="input" value={form.city} onChange={set('city')} required={!gpsLocationValid} />
           </Field>
-          <Field label="State" id="ob-state" required>
-            <input id="ob-state" className="input" value={form.state} onChange={set('state')} required />
+          <Field label="State" id="ob-state" required={!gpsLocationValid}>
+            <input id="ob-state" className="input" value={form.state} onChange={set('state')} required={!gpsLocationValid} />
           </Field>
         </div>
 
         <div className="form-grid">
-          <Field label="PIN code" id="ob-pincode" required help="6-digit Indian PIN code.">
+          <Field label="PIN code" id="ob-pincode" required={!gpsLocationValid} help="6-digit Indian PIN code.">
             <input
               id="ob-pincode"
               className="input"
@@ -134,7 +164,7 @@ export default function Onboarding() {
               maxLength={6}
               value={form.pincode}
               onChange={set('pincode')}
-              required
+              required={!gpsLocationValid}
             />
           </Field>
           <Field label="Industrial area / zone" id="ob-area">

@@ -109,3 +109,29 @@ test('browser GPS flow reverse geocodes the resolved position', async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test('browser GPS remains available when reverse geocoding fails', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 502,
+    text: async () => JSON.stringify({ error: 'Location lookup is unavailable.' }),
+    headers: { get: () => null },
+  });
+  try {
+    await withNavigator({
+      geolocation: {
+        getCurrentPosition(success) {
+          success({ coords: { latitude: 18.52, longitude: 73.85 } });
+        },
+      },
+    }, async () => {
+      const result = await getBrowserLocation();
+      assert.deepEqual(result.coordinates, { latitude: 18.52, longitude: 73.85 });
+      assert.equal(result.location, null);
+      assert.match(result.reverseGeocodeError, /lookup is unavailable/i);
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
