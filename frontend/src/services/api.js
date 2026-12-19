@@ -11,6 +11,12 @@
 
 export const TOKEN_STORAGE_KEY = 'ispp.token';
 const USER_KEY = 'ispp.user';
+const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+
+function getApiUrl(path) {
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
 
 export function getToken() {
   try {
@@ -82,7 +88,7 @@ async function request(path, { method = 'GET', body, form, cache = 'no-store' } 
   let res;
 
   try {
-    res = await fetch(path, {
+    res = await fetch(getApiUrl(path), {
       method,
       headers,
       body: payload,
@@ -151,7 +157,7 @@ async function stream(path, body, { onDelta, signal } = {}) {
   let res;
 
   try {
-    res = await fetch(path, {
+    res = await fetch(getApiUrl(path), {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
